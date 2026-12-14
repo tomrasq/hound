@@ -1,0 +1,267 @@
+#include "browser/app.h"
+
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+#include "gfx/primitives.h"
+#include "html/parser.h"
+#include "layout/document_layout.h"
+#include "platform/events.h"
+#include "platform/sdl_platform.h"
+#include "render/document_view.h"
+#include "text/bitmap_font.h"
+#include "ui/top_bar.h"
+#include "ui/url_bar.h"
+#include "url/url.h"
+
+namespace hound::browser {
+namespace {
+
+std::string welcome_html() {
+  return R"HTML(
+<!doctype html>
+<html>
+  <head><title>hound</title></head>
+  <body>
+    <h1>hound</h1>
+    <p>A lightweight, modular browser experiment.</p>
+    <hr>
+    <h2>What works now</h2>
+    <ul>
+      <li>SDL2 window + render loop</li>
+      <li>Basic URL parsing (file://, about:, http(s)://)</li>
+      <li>Minimal HTML parser -> DOM</li>
+      <li>Basic block/text layout and painting</li>
+    </ul>
+    <p>Try: type a local file path or <a href="file:///tmp/test.html">file:// URL</a> and press Enter.</p>
+  </body>
+</html>
+)HTML";
+}
+
+std::optional<std::string> read_file(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    return std::nullopt;
+  }
+  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+struct LoadResult {
+  std::string source_name;
+  std::string html;
+};
+
+std::optional<LoadResult> load_url(const std::string& input) {
+  const auto parsed = hound::url::parse(input);
+  if (!parsed) {
+    return std::nullopt;
+  }
+
+  if (parsed->scheme == "about") {
+    if (parsed->path == "welcome" || parsed->path == "blank") {
+      return LoadResult{parsed->to_string(),
+                        parsed->path == "blank" ? "<html><body></body></html>" : welcome_html()};
+    }
+    return std::nullopt;
+  }
+
+  if (parsed->is_file()) {
+    auto html = read_file(parsed->path);
+    if (!html) {
+      return std::nullopt;
+    }
+    return LoadResult{parsed->to_string(), std::move(*html)};
+  }
+
+  // http(s) not implemented yet.
+  return std::nullopt;
+}
+
+AppState navigate(AppState state, std::string target) {
+  auto loaded = load_url(target);
+  if (!loaded) {
+    state.status = "Could not load: " + target + " (only about: and file:// supported)";
+    state.current_url = target;
+    state.has_document = false;
+    state.document = {};
+    return state;
+  }
+
+  const auto dom = hound::html::parse(loaded->html);
+  state.document = hound::layout::build(dom);
+  state.has_document = true;
+  state.current_url = loaded->source_name;
+  state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
+  state.status = "Loaded: " + state.current_url;
+  return state;
+}
+
+AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlPlatform& platform) {
+  using platform::Key;
+
+  if (key.ctrl && key.key == Key::V) {
+    const auto clip = platform.clipboard_text();
+    if (!clip.empty()) {
+      state.url_bar = ui::insert_text(std::move(state.url_bar), clip);
+    }
+    return state;
+  }
+
+  switch (key.key) {
+  case Key::Backspace:
+    state.url_bar = ui::backspace(std::move(state.url_bar));
+    return state;
+  case Key::Delete:
+    state.url_bar = ui::delete_forward(std::move(state.url_bar));
+    return state;
+  case Key::Left:
+    state.url_bar = ui::move_left(std::move(state.url_bar));
+    return state;
+  case Key::Right:
+    state.url_bar = ui::move_right(std::move(state.url_bar));
+    return state;
+  case Key::Home:
+    state.url_bar = ui::move_home(std::move(state.url_bar));
+    return state;
+  case Key::End:
+    state.url_bar = ui::move_end(std::move(state.url_bar));
+    return state;
+  case Key::Enter:
+    return navigate(std::move(state), state.url_bar.text);
+  case Key::Escape:
+    state.running = false;
+    return state;
+  default:
+    return state;
+  }
+}
+
+AppState apply_event(AppState state, const platform::Event& event, platform::SdlPlatform& platform) {
+  return std::visit(
+      [&](const auto& e) -> AppState {
+        using T = std::decay_t<decltype(e)>;
+
+        if constexpr (std::is_same_v<T, platform::Quit>) {
+          state.running = false;
+          return state;
+        } else if constexpr (std::is_same_v<T, platform::WindowResized>) {
+          state.window_width = e.width;
+          state.window_height = e.height;
+          return state;
+        } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {
+          const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+          state.url_bar.focused = gfx::contains(layout.url_box, e.x, e.y);
+          if (state.url_bar.focused) {
+            const int rel_x = e.x - layout.text_x;
+            const int index = rel_x / ui::kCharAdvance;
+            const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
+            const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
+            state.url_bar.cursor = std::min(state.url_bar.text.size(), base + clamped);
+          }
+          return state;
+        } else if constexpr (std::is_same_v<T, platform::TextInput>) {
+          if (state.url_bar.focused) {
+            state.url_bar = ui::insert_text(std::move(state.url_bar), e.text);
+          }
+          return state;
+        } else if constexpr (std::is_same_v<T, platform::KeyDown>) {
+          if (state.url_bar.focused) {
+            return handle_key(std::move(state), e, platform);
+          }
+          if (e.key == platform::Key::Escape) {
+            state.running = false;
+          }
+          return state;
+        }
+      },
+      event);
+}
+
+void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area, const std::string& status) {
+  // Small status line at bottom of content area.
+  const int y = area.y + area.h - 22;
+  if (y < area.y) {
+    return;
+  }
+  platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 28}, gfx::rgb(28, 30, 36));
+  auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
+  hound::text::draw_text(draw_rect, status, area.x + 10, y, 2, gfx::rgb(150, 155, 165));
+}
+
+void render(platform::SdlPlatform& platform, const AppState& state) {
+  const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+  platform.clear(gfx::rgb(18, 19, 23));
+
+  auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
+  auto draw_text = [&](std::string_view text, int x, int y, int scale, gfx::Color color) {
+    hound::text::draw_text(draw_rect, text, x, y, scale, color);
+  };
+
+  ui::draw_top_bar(layout, state.url_bar, state.url_scroll, draw_rect, draw_text);
+
+  if (state.has_document) {
+    hound::render::paint_document(platform, layout.content_area, state.document);
+  } else {
+    platform.fill_rect(layout.content_area, gfx::rgb(18, 19, 23));
+    hound::text::draw_text(draw_rect, "No document loaded.", layout.content_area.x + 24,
+                           layout.content_area.y + 24, 2, gfx::rgb(180, 185, 195));
+  }
+
+  render_chrome_status(platform, layout.content_area, state.status);
+  platform.present();
+}
+
+} // namespace
+
+int run() {
+  std::string error;
+  auto platform = platform::SdlPlatform::create(
+      platform::WindowConfig{"hound", 1280, 800, true}, error);
+  if (!platform) {
+    std::cerr << "hound: failed to initialize SDL2 platform: " << error << "\n";
+    return 1;
+  }
+
+  AppState state;
+  const auto initial_size = platform->window_size();
+  state.window_width = initial_size.w;
+  state.window_height = initial_size.h;
+  state = navigate(std::move(state), state.current_url);
+
+  while (state.running) {
+    while (auto event = platform->poll_event()) {
+      // Clipboard paste shortcut handled here (needs platform access).
+      if (const auto* key = std::get_if<platform::KeyDown>(&*event)) {
+        if (key->ctrl && key->key == platform::Key::V && state.url_bar.focused) {
+          const auto clip = platform->clipboard_text();
+          if (!clip.empty()) {
+            state.url_bar = ui::insert_text(std::move(state.url_bar), clip);
+          }
+          continue;
+        }
+      }
+      state = apply_event(std::move(state), *event, *platform);
+    }
+
+    const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+    const int visible_chars =
+        std::max(1, (layout.url_box.w - (ui::kUrlBoxInsetX * 2)) / ui::kCharAdvance);
+    state.url_scroll =
+        ui::url_scroll_for_cursor(state.url_bar, state.url_scroll, visible_chars);
+
+    render(*platform, state);
+    platform->wait_event_timeout(16);
+  }
+
+  return 0;
+}
+
+} // namespace hound::browser

@@ -1,0 +1,12 @@
+/build/
+/out/
+/.cache/
+/compile_commands.json
+.DS_Store
+*.swp
+*.swo
+*.o
+*.a
+*.so
+*.dylib
+third_party/_local/

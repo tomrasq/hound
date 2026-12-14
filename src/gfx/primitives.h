@@ -1,0 +1,29 @@
+#pragma once
+
+#include <cstdint>
+
+namespace hound::gfx {
+
+struct Color {
+  std::uint8_t r = 0;
+  std::uint8_t g = 0;
+  std::uint8_t b = 0;
+  std::uint8_t a = 255;
+};
+
+struct Rect {
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+};
+
+constexpr Color rgb(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+  return Color{r, g, b, 255};
+}
+
+constexpr bool contains(const Rect& rect, int px, int py) {
+  return px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h;
+}
+
+} // namespace hound::gfx
