@@ -107,6 +107,11 @@ AppState navigate(AppState state, std::string target) {
 AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlPlatform& platform) {
   using platform::Key;
 
+  if (key.ctrl && key.key == Key::A) {
+    state.url_bar = ui::select_all(std::move(state.url_bar));
+    return state;
+  }
+
   if (key.ctrl && key.key == Key::V) {
     const auto clip = platform.clipboard_text();
     if (!clip.empty()) {
@@ -165,6 +170,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
             const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
             const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
             state.url_bar.cursor = std::min(state.url_bar.text.size(), base + clamped);
+            state.url_bar.selection_anchor = state.url_bar.cursor;
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::TextInput>) {
@@ -239,8 +245,23 @@ int run() {
 
   while (state.running) {
     while (auto event = platform->poll_event()) {
-      // Clipboard paste shortcut handled here (needs platform access).
+      // Clipboard shortcuts handled here (need platform access).
       if (const auto* key = std::get_if<platform::KeyDown>(&*event)) {
+        if (state.url_bar.focused && key->ctrl && key->key == platform::Key::C) {
+          const auto text = ui::selected_text(state.url_bar);
+          if (!text.empty()) {
+            platform->set_clipboard_text(text);
+          }
+          continue;
+        }
+        if (state.url_bar.focused && key->ctrl && key->key == platform::Key::X) {
+          const auto text = ui::selected_text(state.url_bar);
+          if (!text.empty()) {
+            platform->set_clipboard_text(text);
+            state.url_bar = ui::delete_selection(std::move(state.url_bar));
+          }
+          continue;
+        }
         if (key->ctrl && key->key == platform::Key::V && state.url_bar.focused) {
           const auto clip = platform->clipboard_text();
           if (!clip.empty()) {

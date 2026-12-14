@@ -32,6 +32,8 @@ Key map_key(SDL_Keycode key) {
     return Key::C;
   case SDLK_v:
     return Key::V;
+  case SDLK_x:
+    return Key::X;
   default:
     return Key::Unknown;
   }

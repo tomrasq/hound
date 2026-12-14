@@ -85,6 +85,19 @@ void draw_top_bar(const TopBarLayout& layout,
   // Label
   draw_text("URL:", layout.bar.x + kTopBarPadding, layout.text_y, 2, label_color);
 
+  // Selection highlight
+  if (url.focused && has_selection(url)) {
+    const std::size_t sel_start = selection_start(url);
+    const std::size_t sel_end = selection_end(url);
+    const std::size_t vis_start = sel_start > scroll ? (sel_start - scroll) : 0;
+    const std::size_t vis_end = sel_end > scroll ? (sel_end - scroll) : 0;
+    if (vis_end > vis_start) {
+      const int sx = layout.text_x + static_cast<int>(vis_start) * kCharAdvance;
+      const int ex = layout.text_x + static_cast<int>(vis_end) * kCharAdvance;
+      draw_rect(gfx::Rect{sx, layout.text_y - 2, std::max(0, ex - sx), 18}, gfx::rgb(190, 215, 255));
+    }
+  }
+
   // URL text (scrolled)
   const std::string visible = url.text.size() > scroll ? url.text.substr(scroll) : std::string{};
   draw_text(visible, layout.text_x, layout.text_y, 2, text_color);

@@ -19,6 +19,7 @@ enum class Key {
   A,
   C,
   V,
+  X,
 };
 
 struct Quit {};
