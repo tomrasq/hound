@@ -43,11 +43,25 @@ if(NOT TARGET SDL2::SDL2 AND NOT TARGET SDL2::SDL2-static)
   endif()
 endif()
 
+set(CURL_USE_STATIC_LIBS OFF)
+find_package(CURL REQUIRED)
+# libcurl may need TLS libs resolved explicitly on this system.
+find_library(_hound_ssl NAMES libssl.so.60 ssl)
+find_library(_hound_crypto NAMES libcrypto.so.57 crypto)
+set(_hound_curl_libs CURL::libcurl)
+if(_hound_ssl)
+  list(APPEND _hound_curl_libs ${_hound_ssl})
+endif()
+if(_hound_crypto)
+  list(APPEND _hound_curl_libs ${_hound_crypto})
+endif()
+
 add_executable(hound
   main.cpp
   browser/app.cpp
   html/parser.cpp
   layout/document_layout.cpp
+  net/fetch.cpp
   platform/sdl_platform.cpp
   render/document_view.cpp
   url/url.cpp
@@ -78,4 +92,4 @@ if(_hound_sdl_target STREQUAL "")
   message(FATAL_ERROR "SDL2 target not found after configuration.")
 endif()
 
-target_link_libraries(hound PRIVATE ${_hound_sdl_target})
+target_link_libraries(hound PRIVATE ${_hound_sdl_target} ${_hound_curl_libs})

@@ -13,6 +13,7 @@
 #include "gfx/primitives.h"
 #include "html/parser.h"
 #include "layout/document_layout.h"
+#include "net/fetch.h"
 #include "platform/events.h"
 #include "platform/sdl_platform.h"
 #include "render/document_view.h"
@@ -57,48 +58,63 @@ std::optional<std::string> read_file(const std::string& path) {
 struct LoadResult {
   std::string source_name;
   std::string html;
+  std::string error;
+  bool ok = false;
 };
 
-std::optional<LoadResult> load_url(const std::string& input) {
+LoadResult load_url(const std::string& input) {
   const auto parsed = hound::url::parse(input);
   if (!parsed) {
-    return std::nullopt;
+    return {input, {}, "Invalid URL", false};
   }
 
   if (parsed->scheme == "about") {
     if (parsed->path == "welcome" || parsed->path == "blank") {
-      return LoadResult{parsed->to_string(),
-                        parsed->path == "blank" ? "<html><body></body></html>" : welcome_html()};
+      return {parsed->to_string(),
+              parsed->path == "blank" ? "<html><body></body></html>" : welcome_html(),
+              {},
+              true};
     }
-    return std::nullopt;
+    return {parsed->to_string(), {}, "Unknown about: page", false};
   }
 
   if (parsed->is_file()) {
     auto html = read_file(parsed->path);
     if (!html) {
-      return std::nullopt;
+      return {parsed->to_string(), {}, "Could not read file", false};
     }
-    return LoadResult{parsed->to_string(), std::move(*html)};
+    return {parsed->to_string(), std::move(*html), {}, true};
   }
 
-  // http(s) not implemented yet.
-  return std::nullopt;
+  if (parsed->is_http()) {
+    const auto response = hound::net::fetch(*parsed);
+    if (!response.ok) {
+      return {parsed->to_string(), {}, "Network error: " + response.error, false};
+    }
+    const std::string name = response.effective_url.empty() ? parsed->to_string() : response.effective_url;
+    if (response.status >= 400) {
+      return {name, {}, "HTTP " + std::to_string(response.status), false};
+    }
+    return {name, response.body, {}, true};
+  }
+
+  return {parsed->to_string(), {}, "Unsupported URL scheme", false};
 }
 
 AppState navigate(AppState state, std::string target) {
-  auto loaded = load_url(target);
-  if (!loaded) {
-    state.status = "Could not load: " + target + " (only about: and file:// supported)";
+  const auto loaded = load_url(target);
+  if (!loaded.ok) {
+    state.status = "Load failed: " + loaded.error + " (" + target + ")";
     state.current_url = target;
     state.has_document = false;
     state.document = {};
     return state;
   }
 
-  const auto dom = hound::html::parse(loaded->html);
+  const auto dom = hound::html::parse(loaded.html);
   state.document = hound::layout::build(dom);
   state.has_document = true;
-  state.current_url = loaded->source_name;
+  state.current_url = loaded.source_name;
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
   state.status = "Loaded: " + state.current_url;
   return state;
