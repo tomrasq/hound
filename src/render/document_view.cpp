@@ -19,16 +19,16 @@ struct Style {
 Style style_for(layout::LineKind kind) {
   switch (kind) {
   case layout::LineKind::Heading:
-    return Style{3, gfx::rgb(240, 242, 246), 10};
+    return Style{3, gfx::rgb(20, 22, 28), 10};
   case layout::LineKind::Link:
-    return Style{2, gfx::rgb(120, 170, 255), 6};
+    return Style{2, gfx::rgb(30, 95, 200), 6};
   case layout::LineKind::Rule:
-    return Style{2, gfx::rgb(120, 125, 135), 8};
+    return Style{2, gfx::rgb(170, 175, 185), 8};
   case layout::LineKind::Spacer:
     return Style{2, gfx::rgb(0, 0, 0), 6};
   case layout::LineKind::Text:
   default:
-    return Style{2, gfx::rgb(220, 225, 235), 6};
+    return Style{2, gfx::rgb(35, 38, 44), 6};
   }
 }
 
@@ -96,7 +96,7 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
 void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc) {
-  platform.fill_rect(area, gfx::rgb(18, 19, 23));
+  platform.fill_rect(area, gfx::rgb(250, 250, 248));
 
   const int padding = 24;
   int x = area.x + padding;
@@ -105,19 +105,19 @@ void paint_document(platform::SdlPlatform& platform,
 
   // Title bar-ish header
   if (!doc.title.empty()) {
-    draw_text(platform, doc.title, x, y, 3, gfx::rgb(245, 246, 248));
+    draw_text(platform, doc.title, x, y, 3, gfx::rgb(20, 22, 28));
     y += text::glyph_height * 3 + 14;
-    platform.fill_rect(gfx::Rect{x, y - 6, std::min(max_width, 600), 1}, gfx::rgb(70, 74, 84));
+    platform.fill_rect(gfx::Rect{x, y - 6, std::min(max_width, 600), 1}, gfx::rgb(210, 214, 220));
   }
 
   if (doc.lines.empty()) {
-    draw_text(platform, "(empty document)", x, y, 2, gfx::rgb(140, 145, 155));
+    draw_text(platform, "(empty document)", x, y, 2, gfx::rgb(110, 115, 125));
     return;
   }
 
   for (const auto& line : doc.lines) {
     if (y > area.y + area.h - 20) {
-      draw_text(platform, "...", x, area.y + area.h - 24, 2, gfx::rgb(140, 145, 155));
+      draw_text(platform, "...", x, area.y + area.h - 24, 2, gfx::rgb(110, 115, 125));
       return;
     }
 
@@ -126,7 +126,7 @@ void paint_document(platform::SdlPlatform& platform,
       continue;
     }
     if (line.kind == layout::LineKind::Rule) {
-      platform.fill_rect(gfx::Rect{x, y + 4, max_width, 1}, gfx::rgb(75, 80, 90));
+      platform.fill_rect(gfx::Rect{x, y + 4, max_width, 1}, gfx::rgb(205, 210, 218));
       y += 14;
       continue;
     }

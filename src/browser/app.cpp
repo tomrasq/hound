@@ -191,14 +191,15 @@ void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area
   if (y < area.y) {
     return;
   }
-  platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 28}, gfx::rgb(28, 30, 36));
+  platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 28}, gfx::rgb(238, 240, 243));
+  platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 1}, gfx::rgb(210, 214, 220));
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
-  hound::text::draw_text(draw_rect, status, area.x + 10, y, 2, gfx::rgb(150, 155, 165));
+  hound::text::draw_text(draw_rect, status, area.x + 10, y, 2, gfx::rgb(90, 95, 105));
 }
 
 void render(platform::SdlPlatform& platform, const AppState& state) {
   const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
-  platform.clear(gfx::rgb(18, 19, 23));
+  platform.clear(gfx::rgb(250, 250, 248));
 
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
   auto draw_text = [&](std::string_view text, int x, int y, int scale, gfx::Color color) {
@@ -210,9 +211,9 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
   if (state.has_document) {
     hound::render::paint_document(platform, layout.content_area, state.document);
   } else {
-    platform.fill_rect(layout.content_area, gfx::rgb(18, 19, 23));
+    platform.fill_rect(layout.content_area, gfx::rgb(250, 250, 248));
     hound::text::draw_text(draw_rect, "No document loaded.", layout.content_area.x + 24,
-                           layout.content_area.y + 24, 2, gfx::rgb(180, 185, 195));
+                           layout.content_area.y + 24, 2, gfx::rgb(90, 95, 105));
   }
 
   render_chrome_status(platform, layout.content_area, state.status);

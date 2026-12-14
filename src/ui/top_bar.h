@@ -63,12 +63,12 @@ void draw_top_bar(const TopBarLayout& layout,
                   std::size_t scroll,
                   DrawRect&& draw_rect,
                   DrawText&& draw_text) {
-  const auto bar_bg = gfx::rgb(36, 39, 46);
-  const auto box_bg = gfx::rgb(24, 26, 31);
-  const auto box_border = url.focused ? gfx::rgb(110, 160, 255) : gfx::rgb(70, 74, 84);
-  const auto text_color = gfx::rgb(230, 232, 236);
-  const auto cursor_color = gfx::rgb(220, 220, 220);
-  const auto label_color = gfx::rgb(160, 165, 175);
+  const auto bar_bg = gfx::rgb(242, 243, 245);
+  const auto box_bg = gfx::rgb(255, 255, 255);
+  const auto box_border = url.focused ? gfx::rgb(70, 130, 220) : gfx::rgb(190, 194, 200);
+  const auto text_color = gfx::rgb(30, 32, 36);
+  const auto cursor_color = gfx::rgb(40, 40, 40);
+  const auto label_color = gfx::rgb(90, 95, 105);
 
   draw_rect(layout.bar, bar_bg);
   draw_rect(layout.url_box, box_border);
@@ -99,7 +99,7 @@ void draw_top_bar(const TopBarLayout& layout,
 
   // Bottom separator
   draw_rect(gfx::Rect{layout.bar.x, layout.bar.y + layout.bar.h - 1, layout.bar.w, 1},
-            gfx::rgb(58, 62, 72));
+            gfx::rgb(210, 214, 220));
 }
 
 } // namespace hound::ui
