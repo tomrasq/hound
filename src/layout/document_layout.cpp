@@ -49,13 +49,17 @@ std::string collapse_whitespace(std::string_view input) {
 
 void flush_text(DocumentLayout& layout, std::string& buffer, LineKind kind, int indent,
                  const std::string& href = {}, std::optional<gfx::Color> color = std::nullopt,
-                 std::optional<int> font_size_px = std::nullopt) {
+                 std::optional<int> font_size_px = std::nullopt,
+                 std::optional<int> font_weight = std::nullopt,
+                 bool text_decoration_underline = false,
+                 std::optional<gfx::Color> background_color = std::nullopt) {
   const std::string collapsed = collapse_whitespace(buffer);
   buffer.clear();
   if (collapsed.empty()) {
     return;
   }
-  layout.lines.push_back(Line{kind, collapsed, indent, href, color, font_size_px});
+  layout.lines.push_back(Line{kind, collapsed, indent, href, color, font_size_px,
+                              font_weight, text_decoration_underline, background_color});
 }
 
 void collect_title(const dom::Node& node, std::string& title, bool in_title) {
@@ -88,40 +92,12 @@ void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
   }
 }
 
-css::ComputedStyle compute_style(const dom::Node& node, const std::vector<css::Rule>& rules) {
-  css::ComputedStyle style;
-  if (node.type != dom::NodeType::Element) {
-    return style;
-  }
-
-  for (const auto& rule : rules) {
-    if (rule.selector == node.name) {
-      for (const auto& decl : rule.declarations) {
-        if (decl.property == "color") style.color = css::parse_color(decl.value);
-        if (decl.property == "font-size") style.font_size_px = css::parse_px(decl.value);
-        if (decl.property == "display" && decl.value == "none") style.display_none = true;
-      }
-    }
-  }
-
-  if (const auto* inline_style = dom::find_attr(node, "style")) {
-    for (const auto& decl : css::parse_declarations(*inline_style)) {
-      if (decl.property == "color") style.color = css::parse_color(decl.value);
-      if (decl.property == "font-size") style.font_size_px = css::parse_px(decl.value);
-      if (decl.property == "display" && decl.value == "none") style.display_none = true;
-    }
-  }
-
-  return style;
-}
-
 struct WalkState {
   LineKind current_kind = LineKind::Text;
   int indent = 0;
   std::string text_buffer;
   std::string href;
-  std::optional<gfx::Color> color;
-  std::optional<int> font_size_px;
+  css::ComputedStyle style;
 };
 
 void emit_spacer(DocumentLayout& layout) {
@@ -131,7 +107,8 @@ void emit_spacer(DocumentLayout& layout) {
   if (layout.lines.back().kind == LineKind::Spacer) {
     return;
   }
-  layout.lines.push_back(Line{LineKind::Spacer, {}, 0, {}, std::nullopt, std::nullopt});
+  layout.lines.push_back(Line{LineKind::Spacer, {}, 0, {}, std::nullopt, std::nullopt,
+                              std::nullopt, false, std::nullopt});
 }
 
 void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
@@ -149,7 +126,7 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   }
 
   const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
-                                          ? compute_style(node, rules)
+                                          ? css::compute_style(node, rules, &state.style)
                                           : css::ComputedStyle{};
   // Many sites hide <body> until JS runs; ignore that when JS is not executing.
   const bool allow_display_none = !(node.name == "body" || node.name == "html");
@@ -166,28 +143,32 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
 
   if (block) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.color, state.font_size_px);
+               state.style.color, state.style.font_size_px, state.style.font_weight,
+               state.style.text_decoration_underline, state.style.background_color);
   }
 
   if (hr) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.color, state.font_size_px);
-    layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt});
+               state.style.color, state.style.font_size_px, state.style.font_weight,
+               state.style.text_decoration_underline, state.style.background_color);
+    layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt,
+                                std::nullopt, false, std::nullopt});
     return;
   }
   if (br) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.color, state.font_size_px);
+               state.style.color, state.style.font_size_px, state.style.font_weight,
+               state.style.text_decoration_underline, state.style.background_color);
     return;
   }
 
   WalkState local = state;
-  if (computed.color) local.color = computed.color;
-  if (computed.font_size_px) local.font_size_px = computed.font_size_px;
+  local.style = computed;
   if (heading) {
     local.current_kind = LineKind::Heading;
   } else if (link) {
     local.current_kind = LineKind::Link;
+    local.style.text_decoration_underline = true;
     if (const auto* href = dom::find_attr(node, "href")) {
       local.href = *href;
     }
@@ -207,7 +188,8 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
 
   if (block) {
     flush_text(layout, local.text_buffer, local.current_kind, local.indent, local.href,
-               local.color, local.font_size_px);
+               local.style.color, local.style.font_size_px, local.style.font_weight,
+               local.style.text_decoration_underline, local.style.background_color);
     if (node.name == "p" || heading || node.name == "li" || node.name == "div" ||
         node.name == "section" || node.name == "article") {
       emit_spacer(layout);
@@ -218,8 +200,7 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     state.text_buffer = std::move(local.text_buffer);
     state.current_kind = local.current_kind;
     state.href = local.href;
-    state.color = local.color;
-    state.font_size_px = local.font_size_px;
+    state.style = local.style;
   }
 }
 
@@ -236,7 +217,8 @@ DocumentLayout build(const dom::Node& document) {
   WalkState state;
   walk(document, layout, state, rules);
   flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-             state.color, state.font_size_px);
+             state.style.color, state.style.font_size_px, state.style.font_weight,
+             state.style.text_decoration_underline, state.style.background_color);
 
   // Trim trailing spacers.
   while (!layout.lines.empty() && layout.lines.back().kind == LineKind::Spacer) {

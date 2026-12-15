@@ -24,6 +24,9 @@ struct Line {
   std::string href;
   std::optional<gfx::Color> color;
   std::optional<int> font_size_px;
+  std::optional<int> font_weight;
+  bool text_decoration_underline = false;
+  std::optional<gfx::Color> background_color;
 };
 
 struct DocumentLayout {

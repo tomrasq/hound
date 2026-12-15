@@ -19,6 +19,7 @@ struct Node {
   std::string text;  // text content for Text nodes
   std::vector<std::pair<std::string, std::string>> attributes;
   std::vector<std::unique_ptr<Node>> children;
+  Node* parent = nullptr; // non-owning, set by the parser
 };
 
 inline Node make_document() {

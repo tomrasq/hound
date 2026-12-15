@@ -281,6 +281,7 @@ void pop_to_matching(std::vector<dom::Node*>& stack, const std::string& name) {
 }
 
 void push_child(std::vector<dom::Node*>& stack, std::unique_ptr<dom::Node> child) {
+  child->parent = stack.back();
   stack.back()->children.push_back(std::move(child));
 }
 

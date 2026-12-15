@@ -28,6 +28,81 @@ std::optional<int> parse_hex_digit(char c) {
   return std::nullopt;
 }
 
+// Split a selector string on whitespace into descendant parts.
+std::vector<std::string_view> split_selector_parts(std::string_view s) {
+  std::vector<std::string_view> parts;
+  std::size_t i = 0;
+  while (i < s.size()) {
+    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    if (i >= s.size()) break;
+    std::size_t start = i;
+    while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    parts.push_back(s.substr(start, i - start));
+  }
+  return parts;
+}
+
+bool is_selector_name_char(char c) {
+  return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == ':';
+}
+
+// Parse one compound selector segment, e.g. "div.foo#bar".
+void parse_simple_selector(std::string_view part, SimpleSelector& out) {
+  std::size_t i = 0;
+  while (i < part.size()) {
+    const char c = part[i];
+    if (c == '#') {
+      ++i;
+      const std::size_t start = i;
+      while (i < part.size() && is_selector_name_char(part[i])) ++i;
+      out.id = lower(part.substr(start, i - start));
+    } else if (c == '.') {
+      ++i;
+      const std::size_t start = i;
+      while (i < part.size() && is_selector_name_char(part[i])) ++i;
+      out.class_ = lower(part.substr(start, i - start));
+    } else {
+      const std::size_t start = i;
+      while (i < part.size() && is_selector_name_char(part[i])) ++i;
+      out.tag = lower(part.substr(start, i - start));
+    }
+  }
+}
+
+bool simple_matches(const SimpleSelector& s, const dom::Node& node) {
+  if (node.type != dom::NodeType::Element) return false;
+  if (!s.tag.empty() && s.tag != node.name) return false;
+  if (!s.id.empty()) {
+    if (const auto* id = dom::find_attr(node, "id")) {
+      if (lower(*id) != s.id) return false;
+    } else {
+      return false;
+    }
+  }
+  if (!s.class_.empty()) {
+    if (const auto* cls = dom::find_attr(node, "class")) {
+      // A node may have multiple space-separated classes.
+      std::string_view remaining(*cls);
+      bool found = false;
+      while (!remaining.empty()) {
+        const std::size_t sp = remaining.find(' ');
+        const std::string_view tok =
+            sp == std::string_view::npos ? remaining : remaining.substr(0, sp);
+        if (lower(tok) == s.class_) {
+          found = true;
+          break;
+        }
+        if (sp == std::string_view::npos) break;
+        remaining.remove_prefix(sp + 1);
+      }
+      if (!found) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 std::optional<gfx::Color> parse_color(std::string_view value) {
@@ -39,6 +114,7 @@ std::optional<gfx::Color> parse_color(std::string_view value) {
   if (v == "green") return gfx::rgb(40, 160, 60);
   if (v == "blue") return gfx::rgb(30, 95, 200);
   if (v == "gray" || v == "grey") return gfx::rgb(120, 120, 120);
+  if (v == "transparent") return std::nullopt;
 
   if (v[0] == '#' && (v.size() == 7 || v.size() == 4)) {
     auto hex = [&](char c) -> int { return parse_hex_digit(c).value_or(0); };
@@ -66,6 +142,19 @@ std::optional<int> parse_px(std::string_view value) {
   return std::stoi(v);
 }
 
+std::optional<int> parse_font_weight(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "normal") return 400;
+  if (v == "bold") return 700;
+  if (v == "bolder") return 700;
+  if (v == "lighter") return 400;
+  if (!v.empty() && std::all_of(v.begin(), v.end(),
+                                [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
+    return std::stoi(v);
+  }
+  return std::nullopt;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -88,6 +177,7 @@ std::vector<Declaration> parse_declarations(std::string_view input) {
 std::vector<Rule> parse_stylesheet(std::string_view input) {
   std::vector<Rule> rules;
   std::size_t pos = 0;
+  int order = 0;
   while (pos < input.size()) {
     const auto open = input.find('{', pos);
     if (open == std::string_view::npos) break;
@@ -95,14 +185,109 @@ std::vector<Rule> parse_stylesheet(std::string_view input) {
     if (close == std::string_view::npos) break;
 
     Rule rule;
-    rule.selector = lower(trim(input.substr(pos, open - pos)));
+    rule.order = order++;
+    const auto parts = split_selector_parts(input.substr(pos, open - pos));
+    for (const auto& part : parts) {
+      SimpleSelector s;
+      parse_simple_selector(part, s);
+      if (!s.id.empty()) ++rule.selector.specificity_a;
+      if (!s.class_.empty()) ++rule.selector.specificity_b;
+      if (!s.tag.empty()) ++rule.selector.specificity_c;
+      rule.selector.parts.push_back(std::move(s));
+    }
     rule.declarations = parse_declarations(input.substr(open + 1, close - (open + 1)));
-    if (!rule.selector.empty() && !rule.declarations.empty()) {
+    if (!rule.selector.parts.empty() && !rule.declarations.empty()) {
       rules.push_back(std::move(rule));
     }
     pos = close + 1;
   }
   return rules;
+}
+
+bool selector_matches(const Selector& sel, const dom::Node& node) {
+  if (sel.parts.empty()) return false;
+  const dom::Node* cur = &node;
+  int idx = static_cast<int>(sel.parts.size()) - 1;
+  while (cur && idx >= 0) {
+    if (simple_matches(sel.parts[idx], *cur)) {
+      --idx;
+      if (idx < 0) return true;
+    }
+    cur = cur->parent;
+  }
+  return false;
+}
+
+void apply_declaration(ComputedStyle& out, const Declaration& decl) {
+  if (decl.property == "color") {
+    if (auto c = parse_color(decl.value)) out.color = *c;
+  } else if (decl.property == "font-size") {
+    if (auto sz = parse_px(decl.value)) out.font_size_px = *sz;
+  } else if (decl.property == "font-weight") {
+    if (auto w = parse_font_weight(decl.value)) out.font_weight = *w;
+  } else if (decl.property == "text-decoration") {
+    const std::string v = lower(trim(decl.value));
+    out.text_decoration_underline = (v == "underline");
+  } else if (decl.property == "background-color") {
+    if (auto c = parse_color(decl.value)) out.background_color = *c;
+  } else if (decl.property == "display" && decl.value == "none") {
+    out.display_none = true;
+  }
+}
+
+ComputedStyle compute_style(const dom::Node& node,
+                            const std::vector<Rule>& rules,
+                            const ComputedStyle* parent) {
+  ComputedStyle style;
+  if (node.type != dom::NodeType::Element) {
+    return style;
+  }
+
+  // Collect matching author rules.
+  struct Match {
+    int a, b, c, order;
+    const Rule* rule;
+  };
+  std::vector<Match> matches;
+  for (const auto& rule : rules) {
+    if (selector_matches(rule.selector, node)) {
+      matches.push_back({rule.selector.specificity_a, rule.selector.specificity_b,
+                         rule.selector.specificity_c, rule.order, &rule});
+    }
+  }
+
+  // Sort by specificity (desc) then document order (asc). Stable so ties keep
+  // document order; later/higher specificity declarations overwrite earlier ones
+  // when applied in sorted order.
+  std::sort(matches.begin(), matches.end(),
+            [](const Match& x, const Match& y) {
+              if (x.a != y.a) return x.a > y.a;
+              if (x.b != y.b) return x.b > y.b;
+              if (x.c != y.c) return x.c > y.c;
+              return x.order < y.order;
+            });
+
+  for (const auto& m : matches) {
+    for (const auto& decl : m.rule->declarations) {
+      apply_declaration(style, decl);
+    }
+  }
+
+  // Inline style attribute has highest priority.
+  if (const auto* inline_style = dom::find_attr(node, "style")) {
+    for (const auto& decl : parse_declarations(*inline_style)) {
+      apply_declaration(style, decl);
+    }
+  }
+
+  // Inherit unset inheritable properties from parent.
+  if (parent) {
+    if (!style.color && parent->color) style.color = parent->color;
+    if (!style.font_size_px && parent->font_size_px) style.font_size_px = parent->font_size_px;
+    if (!style.font_weight && parent->font_weight) style.font_weight = parent->font_weight;
+  }
+
+  return style;
 }
 
 } // namespace hound::css

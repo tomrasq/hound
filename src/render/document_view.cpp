@@ -15,6 +15,9 @@ struct Style {
   gfx::Color color{35, 38, 44, 255};
   int line_gap = 6;
   bool heading = false;
+  std::optional<int> font_weight;
+  bool underline = false;
+  std::optional<gfx::Color> background;
 };
 
 Style style_for(layout::LineKind kind) {
@@ -33,6 +36,18 @@ Style style_for(layout::LineKind kind) {
   }
 }
 
+void apply_line_style(Style& style, const layout::Line& line) {
+  if (line.color) style.color = *line.color;
+  style.font_weight = line.font_weight;
+  style.underline = line.text_decoration_underline;
+  style.background = line.background_color;
+  if (line.font_size_px) {
+    if (*line.font_size_px <= 10) style.scale = 1;
+    else if (*line.font_size_px <= 18) style.scale = 2;
+    else style.scale = 3;
+  }
+}
+
 int char_advance(int scale) { return (text::glyph_width + 1) * scale; }
 
 void draw_bitmap_text(platform::SdlPlatform& platform,
@@ -40,9 +55,14 @@ void draw_bitmap_text(platform::SdlPlatform& platform,
                       int x,
                       int y,
                       int scale,
-                      gfx::Color color) {
+                      gfx::Color color,
+                      bool bold = false) {
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color c) { platform.fill_rect(rect, c); };
   hound::text::draw_text(draw_rect, text, x, y, scale, color);
+  if (bold) {
+    // Fake bold by stamping a second copy offset by one pixel.
+    hound::text::draw_text(draw_rect, text, x + 1, y, scale, color);
+  }
 }
 
 void draw_text_any(platform::SdlPlatform& platform,
@@ -56,7 +76,8 @@ void draw_text_any(platform::SdlPlatform& platform,
     font->draw(draw_rect, text, x, y, style.color);
     return;
   }
-  draw_bitmap_text(platform, text, x, y, style.scale, style.color);
+  draw_bitmap_text(platform, text, x, y, style.scale, style.color,
+                   style.font_weight && *style.font_weight >= 700);
 }
 
 int text_width_any(const text::Font* font, std::string_view text, const Style& style) {
@@ -71,6 +92,18 @@ int line_height_any(const text::Font* font, const Style& style) {
     return font->line_height() + style.line_gap;
   }
   return text::glyph_height * style.scale + style.line_gap;
+}
+
+void draw_line_background(platform::SdlPlatform& platform, int x, int y, int w, int h,
+                          const Style& style) {
+  if (!style.background) return;
+  platform.fill_rect(gfx::Rect{x, y, w, h}, *style.background);
+}
+
+void draw_line_underline(platform::SdlPlatform& platform, int x, int y, int w,
+                         const Style& style) {
+  if (!style.underline || w <= 0) return;
+  platform.fill_rect(gfx::Rect{x, y + 2, w, 1}, style.color);
 }
 
 std::size_t wrap_end_any(const text::Font* font,
@@ -157,8 +190,11 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
     }
     if (!part.empty()) {
       const int h = line_height_any(font, style);
+      const int part_w = text_width_any(font, part, style);
       if (line_y + h >= clip_top && line_y <= clip_bottom) {
+        draw_line_background(platform, x, line_y, part_w, h, style);
         draw_text_any(platform, font, part, x, line_y, style);
+        draw_line_underline(platform, x, line_y, part_w, style);
       }
       line_y += h;
     }
@@ -194,10 +230,11 @@ int document_height(const layout::DocumentLayout& doc, int content_width, const 
       y += 14;
       continue;
     }
-    Style style = style_for(line.kind);
-    if (line.color) style.color = *line.color;
+    const Style style = style_for(line.kind);
+    Style measured = style;
+    apply_line_style(measured, line);
     const int indent_px = line.indent * 20;
-    y += measure_wrapped_height(font, line.text, max_width - indent_px, style);
+    y += measure_wrapped_height(font, line.text, max_width - indent_px, measured);
   }
   return y + padding;
 }
@@ -247,7 +284,7 @@ void paint_document(platform::SdlPlatform& platform,
     }
 
     Style style = style_for(line.kind);
-    if (line.color) style.color = *line.color;
+    apply_line_style(style, line);
     const int indent_px = line.indent * 20;
     y = paint_wrapped_line(platform, font, line.text, x0 + indent_px, y, max_width - indent_px, style,
                            clip_top, clip_bottom);
@@ -275,7 +312,7 @@ std::string hit_test_link(const layout::DocumentLayout& doc,
     if (line.kind == layout::LineKind::Rule) { ly += 14; continue; }
 
     Style style = style_for(line.kind);
-    if (line.color) style.color = *line.color;
+    apply_line_style(style, line);
     const int indent_px = line.indent * 20;
     const int max_w = max_width - indent_px;
     std::size_t pos = 0;
