@@ -39,12 +39,27 @@ struct Rule {
   std::vector<Declaration> declarations;
 };
 
+// One value per side (unset => not specified).
+struct Edges {
+  std::optional<gfx::Length> top;
+  std::optional<gfx::Length> right;
+  std::optional<gfx::Length> bottom;
+  std::optional<gfx::Length> left;
+};
+
 struct ComputedStyle {
   std::optional<gfx::Color> color;
   std::optional<int> font_size_px;
   std::optional<int> font_weight;   // 400 normal / 700 bold
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
+
+  gfx::Length width{0.0, false, true};
+  gfx::Length height{0.0, false, true};
+  Edges margin;
+  Edges padding;
+  std::optional<gfx::Length> border_width;
+  std::optional<gfx::Color> border_color;
   bool display_none = false;
 };
 
@@ -53,6 +68,8 @@ std::vector<Rule> parse_stylesheet(std::string_view input);
 std::optional<gfx::Color> parse_color(std::string_view value);
 std::optional<int> parse_px(std::string_view value);
 std::optional<int> parse_font_weight(std::string_view value);
+std::optional<gfx::Length> parse_length(std::string_view value);
+Edges parse_edge_lengths(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

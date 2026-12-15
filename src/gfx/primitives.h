@@ -26,4 +26,11 @@ constexpr bool contains(const Rect& rect, int px, int py) {
   return px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h;
 }
 
+// A 1D measure: px, percent, or auto.
+struct Length {
+  double value = 0.0;
+  bool percent = false;
+  bool is_auto = true;
+};
+
 } // namespace hound::gfx

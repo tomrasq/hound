@@ -123,6 +123,12 @@ void build_box(const dom::Node& node, Box& parent, const std::vector<css::Rule>&
   child->font_weight = computed.font_weight;
   child->text_decoration_underline = computed.text_decoration_underline;
   child->background_color = computed.background_color;
+  child->width = computed.width;
+  child->height = computed.height;
+  child->margin = computed.margin;
+  child->padding = computed.padding;
+  child->border_width = computed.border_width;
+  child->border_color = computed.border_color;
   child->parent = &parent;
 
   if (node.name == "a") {
@@ -138,6 +144,67 @@ void build_box(const dom::Node& node, Box& parent, const std::vector<css::Rule>&
   for (const auto& ch : node.children) {
     build_box(*ch, *child_ptr, rules);
   }
+}
+
+static int resolve_side(const std::optional<gfx::Length>& len, int containing_width, int def) {
+  if (!len) return def;
+  if (len->is_auto) return def;
+  if (len->percent) return static_cast<int>(containing_width * len->value / 100.0);
+  return static_cast<int>(len->value);
+}
+
+void size_box(Box& box, int containing_width, int x, int y) {
+  if (box.display == BoxDisplay::None) return;
+  if (box.display == BoxDisplay::Inline) return;
+
+  const int mt = resolve_side(box.margin.top, containing_width, 0);
+  const int mr = resolve_side(box.margin.right, containing_width, 0);
+  const int mb = resolve_side(box.margin.bottom, containing_width, 0);
+  const int ml = resolve_side(box.margin.left, containing_width, 0);
+  const int pt = resolve_side(box.padding.top, containing_width, 0);
+  const int pr = resolve_side(box.padding.right, containing_width, 0);
+  const int pb = resolve_side(box.padding.bottom, containing_width, 0);
+  const int pl = resolve_side(box.padding.left, containing_width, 0);
+  const int bw = resolve_side(box.border_width, containing_width, 0);
+
+  int content_w;
+  if (box.width.is_auto) {
+    content_w = containing_width - ml - mr - pl - pr - bw * 2;
+    if (content_w < 0) content_w = 0;
+  } else if (box.width.percent) {
+    content_w = static_cast<int>(containing_width * box.width.value / 100.0);
+  } else {
+    content_w = static_cast<int>(box.width.value);
+  }
+
+  box.margin_box = gfx::Rect{x, y, 0, 0};
+  box.border_box = gfx::Rect{x + ml + bw, y + mt + bw, content_w + pl + pr, 0};
+  box.padding_box = gfx::Rect{x + ml + bw + pl, y + mt + bw + pt, content_w, 0};
+  box.content_box = gfx::Rect{x + ml + bw + pl, y + mt + bw + pt, content_w, 0};
+
+  int cursor_x = box.content_box.x;
+  int cursor_y = box.content_box.y;
+  int children_height = 0;
+  for (auto& child : box.children) {
+    if (child->display == BoxDisplay::None) continue;
+    size_box(*child, content_w, cursor_x, cursor_y);
+    cursor_y += child->margin_box.h;
+    children_height += child->margin_box.h;
+  }
+
+  int content_h = 0;
+  if (!box.height.is_auto) {
+    content_h = static_cast<int>(box.height.value);
+  } else {
+    content_h = children_height;
+  }
+
+  box.content_box.h = content_h;
+  box.padding_box.h = content_h + pt + pb;
+  box.border_box.h = content_h + pt + pb + bw * 2;
+  box.margin_box = gfx::Rect{x, y,
+                             ml + content_w + pl + pr + bw * 2 + mr,
+                             mt + content_h + pt + pb + bw * 2 + mb};
 }
 
 struct WalkState {
@@ -277,6 +344,10 @@ DocumentLayout build(const dom::Node& document) {
   build_box(document, layout.root, rules);
 
   return layout;
+}
+
+void size_boxes(Box& root, int containing_width) {
+  size_box(root, containing_width, 0, 0);
 }
 
 } // namespace hound::layout

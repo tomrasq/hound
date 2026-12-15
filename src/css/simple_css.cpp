@@ -158,6 +158,96 @@ std::optional<int> parse_font_weight(std::string_view value) {
   return std::nullopt;
 }
 
+std::optional<gfx::Length> parse_length(std::string_view value) {
+  const std::string v = trim(value);
+  if (v.empty()) return std::nullopt;
+  const std::string lv = lower(v);
+  if (lv == "auto") {
+    return gfx::Length{0.0, false, true};
+  }
+  bool percent = false;
+  std::string num = lv;
+  if (!num.empty() && num.back() == '%') {
+    percent = true;
+    num.pop_back();
+  } else if (num.size() > 2 && num.substr(num.size() - 2) == "px") {
+    num = num.substr(0, num.size() - 2);
+  }
+  if (num.empty()) return std::nullopt;
+  for (char c : num) {
+    if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.') return std::nullopt;
+  }
+  try {
+    return gfx::Length{std::stod(num), percent, false};
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+Edges parse_edge_lengths(std::string_view value) {
+  Edges e;
+  std::vector<std::string_view> tokens;
+  std::size_t pos = 0;
+  while (pos < value.size()) {
+    while (pos < value.size() && std::isspace(static_cast<unsigned char>(value[pos]))) ++pos;
+    if (pos >= value.size()) break;
+    const std::size_t start = pos;
+    while (pos < value.size() && !std::isspace(static_cast<unsigned char>(value[pos]))) ++pos;
+    tokens.push_back(value.substr(start, pos - start));
+  }
+  if (tokens.empty()) return e;
+  auto one = [&](std::string_view tok) { return parse_length(tok); };
+  switch (tokens.size()) {
+    case 1: {
+      auto l = one(tokens[0]);
+      if (l) {
+        e.top = *l;
+        e.right = *l;
+        e.bottom = *l;
+        e.left = *l;
+      }
+      break;
+    }
+    case 2: {
+      auto t = one(tokens[0]);
+      auto b = one(tokens[1]);
+      if (t && b) {
+        e.top = *t;
+        e.bottom = *t;
+        e.right = *b;
+        e.left = *b;
+      }
+      break;
+    }
+    case 3: {
+      auto t = one(tokens[0]);
+      auto lr = one(tokens[1]);
+      auto b = one(tokens[2]);
+      if (t && lr && b) {
+        e.top = *t;
+        e.right = *lr;
+        e.left = *lr;
+        e.bottom = *b;
+      }
+      break;
+    }
+    case 4: {
+      auto t = one(tokens[0]);
+      auto r = one(tokens[1]);
+      auto b = one(tokens[2]);
+      auto l = one(tokens[3]);
+      if (t && r && b && l) {
+        e.top = *t;
+        e.right = *r;
+        e.bottom = *b;
+        e.left = *l;
+      }
+      break;
+    }
+  }
+  return e;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -233,6 +323,34 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     out.text_decoration_underline = (v == "underline");
   } else if (decl.property == "background-color") {
     if (auto c = parse_color(decl.value)) out.background_color = *c;
+  } else if (decl.property == "width") {
+    if (auto w = parse_length(decl.value)) out.width = *w;
+  } else if (decl.property == "height") {
+    if (auto h = parse_length(decl.value)) out.height = *h;
+  } else if (decl.property == "margin") {
+    out.margin = parse_edge_lengths(decl.value);
+  } else if (decl.property == "margin-top") {
+    if (auto v = parse_length(decl.value)) out.margin.top = *v;
+  } else if (decl.property == "margin-right") {
+    if (auto v = parse_length(decl.value)) out.margin.right = *v;
+  } else if (decl.property == "margin-bottom") {
+    if (auto v = parse_length(decl.value)) out.margin.bottom = *v;
+  } else if (decl.property == "margin-left") {
+    if (auto v = parse_length(decl.value)) out.margin.left = *v;
+  } else if (decl.property == "padding") {
+    out.padding = parse_edge_lengths(decl.value);
+  } else if (decl.property == "padding-top") {
+    if (auto v = parse_length(decl.value)) out.padding.top = *v;
+  } else if (decl.property == "padding-right") {
+    if (auto v = parse_length(decl.value)) out.padding.right = *v;
+  } else if (decl.property == "padding-bottom") {
+    if (auto v = parse_length(decl.value)) out.padding.bottom = *v;
+  } else if (decl.property == "padding-left") {
+    if (auto v = parse_length(decl.value)) out.padding.left = *v;
+  } else if (decl.property == "border-width") {
+    if (auto bw = parse_length(decl.value)) out.border_width = *bw;
+  } else if (decl.property == "border-color") {
+    if (auto c = parse_color(decl.value)) out.border_color = *c;
   }
   // display: none is parsed but not honored from author stylesheets yet:
   // many sites hide content behind JS with display:none on wrappers, and

@@ -7,6 +7,7 @@
 
 #include "dom/node.h"
 #include "gfx/primitives.h"
+#include "css/simple_css.h"
 
 namespace hound::layout {
 
@@ -36,12 +37,6 @@ enum class BoxDisplay {
   None,
 };
 
-struct Length {
-  double value = 0.0;
-  bool percent = false;
-  bool is_auto = true;
-};
-
 struct Box {
   BoxDisplay display = BoxDisplay::Block;
   std::string text;
@@ -52,8 +47,12 @@ struct Box {
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
 
-  Length width;
-  Length height;
+  gfx::Length width{0.0, false, true};
+  gfx::Length height{0.0, false, true};
+  css::Edges margin;
+  css::Edges padding;
+  std::optional<gfx::Length> border_width;
+  std::optional<gfx::Color> border_color;
 
   gfx::Rect content_box{};
   gfx::Rect padding_box{};
@@ -63,6 +62,8 @@ struct Box {
   std::vector<std::shared_ptr<Box>> children;
   Box* parent = nullptr;
 };
+
+void size_boxes(Box& root, int containing_width);
 
 struct DocumentLayout {
   std::string title;
