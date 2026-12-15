@@ -41,7 +41,7 @@ void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
   metrics.line_height = [](const hound::layout::Box& box) -> int {
     return hound::render::measure_inline_line_height(g_fonts, box);
   };
-  hound::layout::size_boxes(doc.root, containing_width, metrics);
+  hound::layout::layout_boxes(doc.root, containing_width, metrics);
 }
 
 std::string welcome_html() {

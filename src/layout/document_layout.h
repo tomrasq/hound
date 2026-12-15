@@ -61,51 +61,33 @@ std::vector<LineBox> flow_inline(const Box& block,
                                  const std::vector<FlowSegment>& segments,
                                  const InlineMetrics& metrics);
 
+// A box carries two distinct concerns, set in separate passes:
+//   * style fields (ComputedStyle)  — set by the style pass (build_boxes)
+//   * geometry fields (content_box, etc.) and line_boxes — set by the layout pass (layout_boxes)
 struct Box {
-  BoxDisplay display = BoxDisplay::Block;
-  std::string tag;   // source element tag name (lowercase), empty for anonymous text boxes
-  std::string text;
-  std::string href;
-  std::optional<gfx::Color> color;
-  std::optional<int> font_size_px;
-  std::optional<int> font_weight;
-  bool text_decoration_underline = false;
-  std::optional<gfx::Color> background_color;
-  css::TextAlign text_align = css::TextAlign::Left;
-  std::optional<gfx::Length> line_height;
-  std::string font_family;
+  BoxDisplay display = BoxDisplay::Block;   // resolved concrete display (pass 1)
+  std::string tag;                          // source element tag name, empty for text boxes
+  std::string text;                         // text content for anonymous inline boxes
+  std::string href;                         // link target for <a> boxes
+  css::ComputedStyle style;                 // all computed style values (pass 1)
 
-  gfx::Length width{0.0, false, true};
-  gfx::Length height{0.0, false, true};
-  css::Edges margin;
-  css::Edges padding;
-  std::optional<gfx::Length> border_width;
-  std::optional<gfx::Color> border_color;
-
-  // Flexbox: container properties + this box's flex-grow (as an item).
-  css::FlexDirection flex_direction = css::FlexDirection::Row;
-  css::JustifyContent justify_content = css::JustifyContent::FlexStart;
-  css::AlignItems align_items = css::AlignItems::Stretch;
-  std::optional<gfx::Length> row_gap;
-  std::optional<gfx::Length> column_gap;
-  double flex_grow = 0.0;
-
-  gfx::Rect content_box{};
+  gfx::Rect content_box{};                  // geometry (pass 2)
   gfx::Rect padding_box{};
   gfx::Rect border_box{};
   gfx::Rect margin_box{};
 
-  // For block boxes: the visual lines produced by flowing their inline content.
+  // For block boxes: the visual lines produced by flowing inline content (pass 2).
   std::vector<LineBox> line_boxes;
 
   std::vector<std::shared_ptr<Box>> children;
   Box* parent = nullptr;
 };
 
-// Sizes the box tree: resolves widths, flows each block box's inline content
-// into line boxes (measured via `metrics`), stacks block children, and computes
-// heights. Provided by the caller (render layer) so layout stays font-agnostic.
-void size_boxes(Box& root, int containing_width, const InlineMetrics& metrics);
+// Layout pass: given a styled box tree (built by build_boxes), resolves widths,
+// flows each block box's inline content into line boxes (measured via `metrics`),
+// stacks block children, and computes all geometry. Provided by the caller
+// (render layer) so layout stays font-agnostic.
+void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics);
 
 struct DocumentLayout {
   std::string title;

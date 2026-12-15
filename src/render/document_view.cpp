@@ -32,17 +32,17 @@ Style style_for_box(const layout::Box& b) {
     s.color = gfx::rgb(0, 102, 204);
     s.underline = true;
   } else {
-    if (b.color) s.color = *b.color;
-    s.underline = b.text_decoration_underline;
+    if (b.style.color) s.color = *b.style.color;
+    s.underline = b.style.text_decoration_underline;
   }
-  s.font_weight = b.font_weight;
-  s.background = b.background_color;
-  s.text_align = b.text_align;
-  s.line_height = b.line_height;
-  s.font_family = b.font_family;
-  if (b.font_size_px) {
-    if (*b.font_size_px <= 10) s.scale = 1;
-    else if (*b.font_size_px <= 18) s.scale = 2;
+  s.font_weight = b.style.font_weight;
+  s.background = b.style.background_color;
+  s.text_align = b.style.text_align;
+  s.line_height = b.style.line_height;
+  s.font_family = b.style.font_family;
+  if (b.style.font_size_px) {
+    if (*b.style.font_size_px <= 10) s.scale = 1;
+    else if (*b.style.font_size_px <= 18) s.scale = 2;
     else s.scale = 3;
   }
   return s;
@@ -134,21 +134,21 @@ void paint_box_decorations(platform::SdlPlatform& platform,
     return gfx::Rect{ox + r.x, oy + r.y, r.w, r.h};
   };
 
-  if (box.background_color) {
-    platform.fill_rect(screen(box.padding_box), *box.background_color);
+  if (box.style.background_color) {
+    platform.fill_rect(screen(box.padding_box), *box.style.background_color);
   }
 
   int bw = 0;
-  if (box.border_width) {
-    const auto& len = *box.border_width;
+  if (box.style.border_width) {
+    const auto& len = *box.style.border_width;
     if (!len.is_auto && !len.percent) bw = static_cast<int>(len.value);
   }
-  if (box.border_color && bw > 0) {
+  if (box.style.border_color && bw > 0) {
     const gfx::Rect pb = screen(box.padding_box);
-    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y - bw, pb.w + 2 * bw, bw}, *box.border_color);
-    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y + pb.h, pb.w + 2 * bw, bw}, *box.border_color);
-    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y, bw, pb.h}, *box.border_color);
-    platform.fill_rect(gfx::Rect{pb.x + pb.w, pb.y, bw, pb.h}, *box.border_color);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y - bw, pb.w + 2 * bw, bw}, *box.style.border_color);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y + pb.h, pb.w + 2 * bw, bw}, *box.style.border_color);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y, bw, pb.h}, *box.style.border_color);
+    platform.fill_rect(gfx::Rect{pb.x + pb.w, pb.y, bw, pb.h}, *box.style.border_color);
   }
 }
 
