@@ -18,8 +18,9 @@ inline constexpr int kContentPadding = 24;
 // by (family, pixel_size) in Font::load_family, so for_family is cheap to call
 // repeatedly.
 struct FontContext {
-  const text::Font* for_family(const std::string& family, int pixel_size = 16) const {
-    auto font = text::Font::load_family(family, pixel_size);
+  const text::Font* for_family(const std::string& family, int weight = 400,
+                               int pixel_size = 16) const {
+    auto font = text::Font::load_family(family, weight, pixel_size);
     return font ? font.get() : nullptr;
   }
 };

@@ -462,7 +462,7 @@ int run() {
   // Fonts are loaded on demand by g_fonts.for_family() and cached by
   // (family, pixel_size). Load UI font at a fixed size up front so the URL
   // bar has something immediate; page text loads per-size as needed.
-  g_ui_font = hound::text::Font::load_family("monospace", 13);
+  g_ui_font = hound::text::Font::load_family("monospace", 400, 13);
   if (!g_ui_font) {
     std::cerr << "hound: warning: could not load system font, using bitmap fallback\n";
   }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iostream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -23,7 +24,7 @@ struct Glyph {
   int advance = 0; // pixels
 };
 
-std::string find_font_path(const std::string& family) {
+std::string find_font_path(const std::string& family, int weight) {
   std::string path;
   FcConfig* config = FcInitLoadConfigAndFonts();
   if (!config) {
@@ -32,6 +33,12 @@ std::string find_font_path(const std::string& family) {
 
   FcPattern* pat = FcPatternCreate();
   FcPatternAddString(pat, FC_FAMILY, reinterpret_cast<const FcChar8*>(family.c_str()));
+  // Map CSS font-weight to fontconfig weight.
+  int fc_weight = 80; // FC_WEIGHT_REGULAR
+  if (weight >= 700) fc_weight = 200; // FC_WEIGHT_BOLD
+  else if (weight >= 600) fc_weight = 180; // FC_WEIGHT_SEMIBOLD
+  else if (weight >= 500) fc_weight = 100; // FC_WEIGHT_MEDIUM
+  FcPatternAddInteger(pat, FC_WEIGHT, fc_weight);
   FcConfigSubstitute(config, pat, FcMatchPattern);
   FcDefaultSubstitute(pat);
 
@@ -89,6 +96,7 @@ struct Font::Impl {
   FT_Library ft = nullptr;
   FT_Face face = nullptr;
   int pixel_size = 16;
+  int weight = 400;
   mutable std::unordered_map<std::uint32_t, Glyph> cache;
 
   Glyph load_glyph(std::uint32_t cp) const {
@@ -144,8 +152,10 @@ Font::~Font() {
 Font::Font(Font&&) noexcept = default;
 Font& Font::operator=(Font&&) noexcept = default;
 
-std::shared_ptr<Font> Font::load_family(const std::string& family, int pixel_size) {
-  std::string key = family + ":" + std::to_string(pixel_size);
+std::shared_ptr<Font> Font::load_family(const std::string& family, int weight,
+                                        int pixel_size) {
+  std::string key = family + ":" + std::to_string(weight) + ":" +
+                    std::to_string(pixel_size);
   auto it = cache_.find(key);
   if (it != cache_.end()) {
     return it->second;
@@ -155,7 +165,7 @@ std::shared_ptr<Font> Font::load_family(const std::string& family, int pixel_siz
   if (!font->impl_->ft) {
     return nullptr;
   }
-  const std::string path = find_font_path(family);
+  const std::string path = find_font_path(family, weight);
   if (path.empty()) {
     return nullptr;
   }
@@ -163,6 +173,7 @@ std::shared_ptr<Font> Font::load_family(const std::string& family, int pixel_siz
     return nullptr;
   }
   font->impl_->pixel_size = pixel_size;
+  font->impl_->weight = weight;
   FT_Set_Pixel_Sizes(font->impl_->face, 0, static_cast<FT_UInt>(pixel_size));
 
   cache_.emplace(key, font);
@@ -194,6 +205,8 @@ int Font::line_height() const {
 }
 
 int Font::pixel_size() const { return impl_ ? impl_->pixel_size : 0; }
+
+int Font::weight() const { return impl_ ? impl_->weight : 400; }
 
 void Font::draw_impl_raw(GlyphDrawFn fn, void* ctx, std::string_view text, int x, int y,
                          gfx::Color color) const {

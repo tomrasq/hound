@@ -13,13 +13,14 @@ namespace hound::text {
 
 class Font {
 public:
-  // Load (cached) a font face at the given pixel size. Same family+size
-  // returns the same shared instance; faces are cheap to measure/draw after
-  // the first load.
-  static std::shared_ptr<Font> load_family(const std::string& family, int pixel_size);
+  // Load (cached) a font face at the given pixel size and weight.
+  // Same family+weight+size returns the same shared instance.
+  static std::shared_ptr<Font> load_family(const std::string& family, int weight, int pixel_size);
   static std::shared_ptr<Font> load_default(int pixel_size) {
-    return load_family("sans-serif", pixel_size);
+    return load_family("sans-serif", 400, pixel_size);
   }
+
+  int weight() const;
   ~Font();
   Font(Font&&) noexcept;
   Font& operator=(Font&&) noexcept;

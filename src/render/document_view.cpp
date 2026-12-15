@@ -15,13 +15,13 @@ struct Style {
   gfx::Color color{0, 0, 0, 255};
   int line_gap = 6;
   bool heading = false;
-  std::optional<int> font_weight;
   bool underline = false;
   std::optional<gfx::Color> background;
   css::TextAlign text_align = css::TextAlign::Left;
   std::optional<gfx::Length> line_height;
   std::string font_family;
   std::optional<int> font_size_px;  // CSS font-size in pixels, for FreeType sizing
+  int font_weight = 400;            // CSS font-weight, for FreeType face selection
 };
 
 // Build a paint Style from an inline box's resolved style. Links always render
@@ -36,12 +36,12 @@ Style style_for_box(const layout::Box& b) {
     if (b.style.color) s.color = *b.style.color;
     s.underline = b.style.text_decoration_underline;
   }
-  s.font_weight = b.style.font_weight;
+  s.font_weight = b.style.font_weight.value_or(400);
   s.background = b.style.background_color;
   s.text_align = b.style.text_align;
   s.line_height = b.style.line_height;
   s.font_family = b.style.font_family;
-  s.font_size_px = b.style.font_size_px;  // pixel size for FreeType measurement
+  s.font_size_px = b.style.font_size_px;
   if (b.style.font_size_px) {
     s.scale = std::max(1, *b.style.font_size_px / 8);  // bitmap fallback scale
   }
@@ -77,12 +77,12 @@ void draw_text_any(platform::SdlPlatform& platform,
     return;
   }
   draw_bitmap_text(platform, text, x, y, style.scale, style.color,
-                   style.font_weight && *style.font_weight >= 700);
+                   style.font_weight >= 700);
 }
 
 int text_width_any(const FontContext& fonts, std::string_view text, const Style& style) {
-  const text::Font* font =
-      fonts.for_family(style.font_family, style.font_size_px.value_or(16));
+  const text::Font* font = fonts.for_family(style.font_family, style.font_weight,
+                                            style.font_size_px.value_or(16));
   if (font) {
     return font->measure(text);
   }
@@ -90,8 +90,8 @@ int text_width_any(const FontContext& fonts, std::string_view text, const Style&
 }
 
 int line_height_any(const FontContext& fonts, const Style& style) {
-  const text::Font* font =
-      fonts.for_family(style.font_family, style.font_size_px.value_or(16));
+  const text::Font* font = fonts.for_family(style.font_family, style.font_weight,
+                                            style.font_size_px.value_or(16));
   // Custom line-height overrides font metrics.
   if (style.line_height) {
     const auto& len = *style.line_height;
