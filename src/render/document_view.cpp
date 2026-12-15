@@ -111,6 +111,24 @@ void draw_line_underline(platform::SdlPlatform& platform, int x, int y, int h, i
   platform.fill_rect(gfx::Rect{x, y + h - 3, w, 1}, style.color);
 }
 
+// Advance `pos` to the start of the next UTF-8 glyph.
+std::size_t utf8_next(std::string_view text, std::size_t pos) {
+  if (pos >= text.size()) return pos;
+  const unsigned char c = static_cast<unsigned char>(text[pos]);
+  if ((c & 0x80) == 0) return pos + 1;
+  if ((c >> 5) == 0x6 && pos + 2 <= text.size()) return pos + 2;
+  if ((c >> 4) == 0xE && pos + 3 <= text.size()) return pos + 3;
+  if ((c >> 3) == 0x1E && pos + 4 <= text.size()) return pos + 4;
+  return pos + 1;
+}
+
+// Width of a single glyph, measured by the font (glyph advance) when
+// available, otherwise the fixed bitmap advance.
+int glyph_width_any(const text::Font* font, std::string_view glyph, const Style& style) {
+  if (font) return font->measure(glyph);
+  return char_advance(style.scale);
+}
+
 std::size_t wrap_end_any(const text::Font* font,
                          std::string_view text,
                          std::size_t start,
@@ -124,34 +142,29 @@ std::size_t wrap_end_any(const text::Font* font,
     return text.size();
   }
 
-  // Grow until it doesn't fit, prefer breaking at space.
+  // Grow one glyph at a time, measuring each glyph's advance. Prefer breaking
+  // at a space; if no space fits, break mid-word (forcing at least one glyph).
   std::size_t last_space = std::string_view::npos;
   std::size_t end = start;
+  int running = 0;
   while (end < text.size()) {
-    std::size_t next = end + 1;
-    // Advance by UTF-8 lead byte.
-    const unsigned char c = static_cast<unsigned char>(text[end]);
-    if ((c & 0x80) == 0) next = end + 1;
-    else if ((c >> 5) == 0x6 && end + 2 <= text.size()) next = end + 2;
-    else if ((c >> 4) == 0xE && end + 3 <= text.size()) next = end + 3;
-    else if ((c >> 3) == 0x1E && end + 4 <= text.size()) next = end + 4;
-
+    const std::size_t glyph_end = utf8_next(text, end);
+    const int glyph_w = glyph_width_any(font, text.substr(end, glyph_end - end), style);
+    if (running + glyph_w > max_width) {
+      break;
+    }
+    running += glyph_w;
     if (text[end] == ' ') {
       last_space = end;
     }
-    const auto part = text.substr(start, next - start);
-    if (text_width_any(font, part, style) > max_width) {
-      break;
-    }
-    end = next;
+    end = glyph_end;
   }
 
   if (end == start) {
-    // Force at least one char.
-    end = std::min(text.size(), start + 1);
-  }
-  if (last_space != std::string_view::npos && last_space > start) {
-    return last_space;
+    // Force at least one glyph even if it does not fit.
+    end = utf8_next(text, start);
+  } else if (last_space != std::string_view::npos && last_space > start) {
+    end = last_space;
   }
   return end;
 }
