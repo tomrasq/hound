@@ -138,11 +138,12 @@ void size_box(Box& box, int containing_width, int content_x, int content_y) {
   // Lay out block children in the content area, collapsing adjacent vertical
   // margins: the gap between two siblings is the larger of the upper child's
   // bottom margin and the lower child's top margin (not the sum).
+  // Inline children are skipped here; they are positioned during inline layout.
   int cursor_y = content_y;
   int prev_margin_bottom = 0;
   bool first = true;
   for (auto& child : box.children) {
-    if (child->display == BoxDisplay::None) continue;
+    if (child->display == BoxDisplay::None || child->display == BoxDisplay::Inline) continue;
     const int child_mt = resolve_side(child->margin.top, content_w, 0);
     const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
     size_box(*child, content_w, content_x, cursor_y + gap);
