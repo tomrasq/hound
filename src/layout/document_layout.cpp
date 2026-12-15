@@ -53,14 +53,15 @@ void flush_text(DocumentLayout& layout, std::string& buffer, LineKind kind, int 
                  std::optional<int> font_size_px = std::nullopt,
                  std::optional<int> font_weight = std::nullopt,
                  bool text_decoration_underline = false,
-                 std::optional<gfx::Color> background_color = std::nullopt) {
+                 std::optional<gfx::Color> background_color = std::nullopt,
+                 Box* box = nullptr) {
   const std::string collapsed = collapse_whitespace(buffer);
   buffer.clear();
   if (collapsed.empty()) {
     return;
   }
   layout.lines.push_back(Line{kind, collapsed, indent, href, color, font_size_px,
-                              font_weight, text_decoration_underline, background_color});
+                              font_weight, text_decoration_underline, background_color, box});
 }
 
 void collect_title(const dom::Node& node, std::string& title, bool in_title) {
@@ -90,60 +91,6 @@ void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
   }
   for (const auto& child : node.children) {
     collect_style_rules(*child, rules);
-  }
-}
-
-void build_box(const dom::Node& node, Box& parent, const std::vector<css::Rule>& rules) {
-  if (node.type == dom::NodeType::Text) {
-    auto child = std::make_shared<Box>();
-    child->display = BoxDisplay::Inline;
-    child->text = node.text;
-    child->parent = &parent;
-    parent.children.push_back(std::move(child));
-    return;
-  }
-  if (node.type != dom::NodeType::Element && node.type != dom::NodeType::Document) {
-    return;
-  }
-  if (node.type == dom::NodeType::Element && is_hidden(node.name)) {
-    return;
-  }
-
-  const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
-                                          ? css::compute_style(node, rules, nullptr)
-                                          : css::ComputedStyle{};
-  const bool allow_display_none = !(node.name == "body" || node.name == "html");
-  if (computed.display_none && allow_display_none) {
-    return;
-  }
-
-  auto child = std::make_shared<Box>();
-  child->display = is_block(node.name) ? BoxDisplay::Block : BoxDisplay::Inline;
-  child->color = computed.color;
-  child->font_size_px = computed.font_size_px;
-  child->font_weight = computed.font_weight;
-  child->text_decoration_underline = computed.text_decoration_underline;
-  child->background_color = computed.background_color;
-  child->width = computed.width;
-  child->height = computed.height;
-  child->margin = computed.margin;
-  child->padding = computed.padding;
-  child->border_width = computed.border_width;
-  child->border_color = computed.border_color;
-  child->parent = &parent;
-
-  if (node.name == "a") {
-    child->text_decoration_underline = true;
-    if (const auto* href = dom::find_attr(node, "href")) {
-      child->href = *href;
-    }
-  }
-
-  Box* child_ptr = child.get();
-  parent.children.push_back(std::move(child));
-
-  for (const auto& ch : node.children) {
-    build_box(*ch, *child_ptr, rules);
   }
 }
 
@@ -228,6 +175,7 @@ struct WalkState {
   std::string text_buffer;
   std::string href;
   css::ComputedStyle style;
+  Box* current_box = nullptr;
 };
 
 void emit_spacer(DocumentLayout& layout) {
@@ -238,7 +186,7 @@ void emit_spacer(DocumentLayout& layout) {
     return;
   }
   layout.lines.push_back(Line{LineKind::Spacer, {}, 0, {}, std::nullopt, std::nullopt,
-                              std::nullopt, false, std::nullopt});
+                              std::nullopt, false, std::nullopt, nullptr});
 }
 
 void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
@@ -264,6 +212,36 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     return;
   }
 
+  // Build a box for this element, linked into the box tree.
+  std::shared_ptr<Box> box;
+  Box* saved_box = state.current_box;
+  if (node.type == dom::NodeType::Element) {
+    box = std::make_shared<Box>();
+    box->display = is_block(node.name) ? BoxDisplay::Block : BoxDisplay::Inline;
+    box->color = computed.color;
+    box->font_size_px = computed.font_size_px;
+    box->font_weight = computed.font_weight;
+    box->text_decoration_underline = computed.text_decoration_underline;
+    box->background_color = computed.background_color;
+    box->width = computed.width;
+    box->height = computed.height;
+    box->margin = computed.margin;
+    box->padding = computed.padding;
+    box->border_width = computed.border_width;
+    box->border_color = computed.border_color;
+    box->parent = state.current_box;
+    if (node.name == "a") {
+      box->text_decoration_underline = true;
+      if (const auto* href = dom::find_attr(node, "href")) {
+        box->href = *href;
+      }
+    }
+    if (state.current_box) {
+      state.current_box->children.push_back(box);
+    }
+    state.current_box = box.get();
+  }
+
   const bool block = (node.type == dom::NodeType::Element) && is_block(node.name);
   const bool heading = (node.type == dom::NodeType::Element) && is_heading(node.name);
   const bool list_item = node.name == "li";
@@ -274,25 +252,31 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   if (block) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color);
+               state.style.text_decoration_underline, state.style.background_color,
+               state.current_box);
   }
 
   if (hr) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color);
+               state.style.text_decoration_underline, state.style.background_color,
+               state.current_box);
     layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt,
-                                std::nullopt, false, std::nullopt});
+                                std::nullopt, false, std::nullopt, state.current_box});
+    state.current_box = saved_box;
     return;
   }
   if (br) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color);
+               state.style.text_decoration_underline, state.style.background_color,
+               state.current_box);
+    state.current_box = saved_box;
     return;
   }
 
   WalkState local = state;
+  local.current_box = state.current_box;
   local.style = computed;
   if (heading) {
     local.current_kind = LineKind::Heading;
@@ -319,7 +303,8 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   if (block) {
     flush_text(layout, local.text_buffer, local.current_kind, local.indent, local.href,
                local.style.color, local.style.font_size_px, local.style.font_weight,
-               local.style.text_decoration_underline, local.style.background_color);
+               local.style.text_decoration_underline, local.style.background_color,
+               local.current_box);
     if (node.name == "p" || heading || node.name == "li" || node.name == "div" ||
         node.name == "section" || node.name == "article") {
       emit_spacer(layout);
@@ -332,6 +317,7 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     state.href = local.href;
     state.style = local.style;
   }
+  state.current_box = saved_box;
 }
 
 } // namespace
@@ -345,18 +331,17 @@ DocumentLayout build(const dom::Node& document) {
   collect_style_rules(document, rules);
 
   WalkState state;
+  state.current_box = &layout.root;
   walk(document, layout, state, rules);
   flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
              state.style.color, state.style.font_size_px, state.style.font_weight,
-             state.style.text_decoration_underline, state.style.background_color);
+             state.style.text_decoration_underline, state.style.background_color,
+             state.current_box);
 
   // Trim trailing spacers.
   while (!layout.lines.empty() && layout.lines.back().kind == LineKind::Spacer) {
     layout.lines.pop_back();
   }
-
-  // Step 1: build the box tree alongside the line list (lines still drive paint).
-  build_box(document, layout.root, rules);
 
   return layout;
 }

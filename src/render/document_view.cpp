@@ -268,6 +268,11 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
 } // namespace
 
 int document_height(const layout::DocumentLayout& doc, int content_width, const text::Font* font) {
+  // Use the box tree's total height when available (includes margins/padding/borders).
+  if (doc.root.margin_box.h > 0) {
+    return doc.root.margin_box.h;
+  }
+
   const int padding = 24;
   const int max_width = std::max(100, content_width - padding * 2);
   int y = padding;
@@ -329,10 +334,8 @@ void paint_document(platform::SdlPlatform& platform,
     return;
   }
 
+  hound::layout::Box* last_box = nullptr;
   for (const auto& line : doc.lines) {
-    if (y > clip_bottom) {
-      break;
-    }
     if (line.kind == layout::LineKind::Spacer) {
       y += 6;
       continue;
@@ -345,11 +348,27 @@ void paint_document(platform::SdlPlatform& platform,
       continue;
     }
 
+    // Step 1: when a line belongs to a box, position it inside the box's
+    // content rectangle instead of using the ad-hoc x0/max_width.
+    int line_x = x0 + line.indent * 20;
+    int line_w = max_width - line.indent * 20;
+    if (line.box) {
+      line_x = area.x + line.box->content_box.x;
+      line_w = line.box->content_box.w;
+      if (line.box != last_box) {
+        y = area.y - scroll_y + line.box->content_box.y;
+      }
+    }
+
+    if (y > clip_bottom) {
+      break;
+    }
+
     Style style = style_for(line.kind);
     apply_line_style(style, line);
-    const int indent_px = line.indent * 20;
-    y = paint_wrapped_line(platform, font, line.text, x0 + indent_px, y, max_width - indent_px, style,
+    y = paint_wrapped_line(platform, font, line.text, line_x, y, line_w, style,
                            clip_top, clip_bottom);
+    last_box = line.box;
   }
 }
 

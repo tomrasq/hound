@@ -19,6 +19,8 @@ enum class LineKind {
   Spacer,
 };
 
+struct Box;
+
 struct Line {
   LineKind kind = LineKind::Text;
   std::string text;
@@ -29,6 +31,7 @@ struct Line {
   std::optional<int> font_weight;
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
+  Box* box = nullptr;  // owning block box, or nullptr for top-level lines
 };
 
 enum class BoxDisplay {
