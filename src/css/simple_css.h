@@ -39,6 +39,12 @@ struct Rule {
   std::vector<Declaration> declarations;
 };
 
+enum class TextAlign {
+  Left,
+  Center,
+  Right,
+};
+
 // One value per side (unset => not specified).
 struct Edges {
   std::optional<gfx::Length> top;
@@ -53,6 +59,7 @@ struct ComputedStyle {
   std::optional<int> font_weight;   // 400 normal / 700 bold
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
+  TextAlign text_align = TextAlign::Left;
 
   gfx::Length width{0.0, false, true};
   gfx::Length height{0.0, false, true};
@@ -70,6 +77,7 @@ std::optional<int> parse_px(std::string_view value);
 std::optional<int> parse_font_weight(std::string_view value);
 std::optional<gfx::Length> parse_length(std::string_view value);
 Edges parse_edge_lengths(std::string_view value);
+std::optional<TextAlign> parse_text_align(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

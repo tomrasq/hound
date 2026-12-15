@@ -12,12 +12,13 @@ namespace {
 
 struct Style {
   int scale = 2;
-  gfx::Color color{35, 38, 44, 255};
+  gfx::Color color{0, 0, 0, 255};
   int line_gap = 6;
   bool heading = false;
   std::optional<int> font_weight;
   bool underline = false;
   std::optional<gfx::Color> background;
+  css::TextAlign text_align = css::TextAlign::Left;
 };
 
 Style style_for(layout::LineKind kind) {
@@ -45,6 +46,9 @@ void apply_line_style(Style& style, const layout::Line& line) {
   style.font_weight = line.font_weight;
   style.underline = line.text_decoration_underline;
   style.background = line.background_color;
+  if (line.box) {
+    style.text_align = line.box->text_align;
+  }
   if (line.font_size_px) {
     if (*line.font_size_px <= 10) style.scale = 1;
     else if (*line.font_size_px <= 18) style.scale = 2;
@@ -250,10 +254,19 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
     if (!part.empty()) {
       const int h = line_height_any(font, style);
       const int part_w = text_width_any(font, part, style);
+
+      // Step 2: apply text alignment within the line width.
+      int part_x = x;
+      if (style.text_align == css::TextAlign::Center) {
+        part_x = x + (max_width - part_w) / 2;
+      } else if (style.text_align == css::TextAlign::Right) {
+        part_x = x + (max_width - part_w);
+      }
+
       if (line_y + h >= clip_top && line_y <= clip_bottom) {
-        draw_line_background(platform, x, line_y, part_w, h, style);
-        draw_text_any(platform, font, part, x, line_y, style);
-        draw_line_underline(platform, x, line_y, h, part_w, style);
+        draw_line_background(platform, part_x, line_y, part_w, h, style);
+        draw_text_any(platform, font, part, part_x, line_y, style);
+        draw_line_underline(platform, part_x, line_y, h, part_w, style);
       }
       line_y += h;
     }

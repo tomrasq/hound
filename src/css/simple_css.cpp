@@ -248,6 +248,14 @@ Edges parse_edge_lengths(std::string_view value) {
   return e;
 }
 
+std::optional<TextAlign> parse_text_align(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "left") return TextAlign::Left;
+  if (v == "center") return TextAlign::Center;
+  if (v == "right") return TextAlign::Right;
+  return std::nullopt;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -351,6 +359,8 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     if (auto bw = parse_length(decl.value)) out.border_width = *bw;
   } else if (decl.property == "border-color") {
     if (auto c = parse_color(decl.value)) out.border_color = *c;
+  } else if (decl.property == "text-align") {
+    if (auto ta = parse_text_align(decl.value)) out.text_align = *ta;
   }
   // display: none is parsed but not honored from author stylesheets yet:
   // many sites hide content behind JS with display:none on wrappers, and
