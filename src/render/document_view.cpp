@@ -19,6 +19,8 @@ struct Style {
   bool underline = false;
   std::optional<gfx::Color> background;
   css::TextAlign text_align = css::TextAlign::Left;
+  std::optional<gfx::Length> line_height;
+  std::string font_family;
 };
 
 Style style_for(layout::LineKind kind) {
@@ -48,6 +50,8 @@ void apply_line_style(Style& style, const layout::Line& line) {
   style.background = line.background_color;
   if (line.box) {
     style.text_align = line.box->text_align;
+    style.line_height = line.box->line_height;
+    style.font_family = line.box->font_family;
   }
   if (line.font_size_px) {
     if (*line.font_size_px <= 10) style.scale = 1;
@@ -74,11 +78,12 @@ void draw_bitmap_text(platform::SdlPlatform& platform,
 }
 
 void draw_text_any(platform::SdlPlatform& platform,
-                   const text::Font* font,
+                   const FontContext& fonts,
                    std::string_view text,
                    int x,
                    int y,
                    const Style& style) {
+  const text::Font* font = fonts.for_family(style.font_family);
   if (font) {
     auto draw_rect = [&](const gfx::Rect& rect, gfx::Color c) { platform.fill_rect(rect, c); };
     font->draw(draw_rect, text, x, y, style.color);
@@ -88,21 +93,26 @@ void draw_text_any(platform::SdlPlatform& platform,
                    style.font_weight && *style.font_weight >= 700);
 }
 
-int text_width_any(const text::Font* font, std::string_view text, const Style& style) {
+int text_width_any(const FontContext& fonts, std::string_view text, const Style& style) {
+  const text::Font* font = fonts.for_family(style.font_family);
   if (font) {
     return font->measure(text);
   }
   return static_cast<int>(text.size()) * char_advance(style.scale);
 }
 
-int line_height_any(const text::Font* font, const Style& style) {
+int line_height_any(const FontContext& fonts, const Style& style) {
+  // Custom line-height overrides font metrics.
+  if (style.line_height) {
+    const auto& len = *style.line_height;
+    if (!len.is_auto && !len.percent) {
+      return static_cast<int>(len.value) + style.line_gap;
+    }
+  }
+  const text::Font* font = fonts.for_family(style.font_family);
   if (font) {
-    // Baseline-to-baseline spacing from the font's own metrics (ascent +
-    // descent + leading), plus an optional inter-line gap. No fixed
-    // multiplier is applied to outline-font text.
     return font->line_height() + style.line_gap;
   }
-  // Bitmap fallback: fixed glyph cell scaled by the requested size.
   return text::glyph_height * style.scale + style.line_gap;
 }
 
@@ -132,12 +142,13 @@ std::size_t utf8_next(std::string_view text, std::size_t pos) {
 
 // Width of a single glyph, measured by the font (glyph advance) when
 // available, otherwise the fixed bitmap advance.
-int glyph_width_any(const text::Font* font, std::string_view glyph, const Style& style) {
+int glyph_width_any(const FontContext& fonts, std::string_view glyph, const Style& style) {
+  const text::Font* font = fonts.for_family(style.font_family);
   if (font) return font->measure(glyph);
   return char_advance(style.scale);
 }
 
-std::size_t wrap_end_any(const text::Font* font,
+std::size_t wrap_end_any(const FontContext& fonts,
                          std::string_view text,
                          std::size_t start,
                          int max_width,
@@ -146,7 +157,7 @@ std::size_t wrap_end_any(const text::Font* font,
   if (remaining == 0) {
     return start;
   }
-  if (text_width_any(font, text.substr(start, remaining), style) <= max_width) {
+  if (text_width_any(fonts, text.substr(start, remaining), style) <= max_width) {
     return text.size();
   }
 
@@ -157,7 +168,7 @@ std::size_t wrap_end_any(const text::Font* font,
   int running = 0;
   while (end < text.size()) {
     const std::size_t glyph_end = utf8_next(text, end);
-    const int glyph_w = glyph_width_any(font, text.substr(end, glyph_end - end), style);
+    const int glyph_w = glyph_width_any(fonts, text.substr(end, glyph_end - end), style);
     if (running + glyph_w > max_width) {
       break;
     }
@@ -177,21 +188,21 @@ std::size_t wrap_end_any(const text::Font* font,
   return end;
 }
 
-int measure_wrapped_height(const text::Font* font,
+int measure_wrapped_height(const FontContext& fonts,
                            std::string_view text,
                            int max_width,
                            const Style& style) {
   std::size_t pos = 0;
   int height = 0;
   while (pos < text.size()) {
-    const std::size_t end = wrap_end_any(font, text, pos, max_width, style);
+    const std::size_t end = wrap_end_any(fonts, text, pos, max_width, style);
     if (end <= pos) break;
-    height += line_height_any(font, style);
+    height += line_height_any(fonts, style);
     pos = end;
     if (pos < text.size() && text[pos] == ' ') ++pos;
   }
   if (height == 0) {
-    height = line_height_any(font, style);
+    height = line_height_any(fonts, style);
   }
   return height;
 }
@@ -234,7 +245,7 @@ void paint_box(platform::SdlPlatform& platform,
 }
 
 int paint_wrapped_line(platform::SdlPlatform& platform,
-                       const text::Font* font,
+                       const FontContext& fonts,
                        std::string_view text,
                        int x,
                        int y,
@@ -245,15 +256,15 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
   std::size_t pos = 0;
   int line_y = y;
   while (pos < text.size()) {
-    const std::size_t end = wrap_end_any(font, text, pos, max_width, style);
+    const std::size_t end = wrap_end_any(fonts, text, pos, max_width, style);
     if (end <= pos) break;
     std::string_view part = text.substr(pos, end - pos);
     if (!part.empty() && part.front() == ' ') {
       part.remove_prefix(1);
     }
     if (!part.empty()) {
-      const int h = line_height_any(font, style);
-      const int part_w = text_width_any(font, part, style);
+      const int h = line_height_any(fonts, style);
+      const int part_w = text_width_any(fonts, part, style);
 
       // Step 2: apply text alignment within the line width.
       int part_x = x;
@@ -265,7 +276,7 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
 
       if (line_y + h >= clip_top && line_y <= clip_bottom) {
         draw_line_background(platform, part_x, line_y, part_w, h, style);
-        draw_text_any(platform, font, part, part_x, line_y, style);
+        draw_text_any(platform, fonts, part, part_x, line_y, style);
         draw_line_underline(platform, part_x, line_y, h, part_w, style);
       }
       line_y += h;
@@ -273,14 +284,15 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
     pos = end;
   }
   if (pos == 0) {
-    line_y += line_height_any(font, style);
+    line_y += line_height_any(fonts, style);
   }
   return line_y;
 }
 
 } // namespace
 
-int document_height(const layout::DocumentLayout& doc, int content_width, const text::Font* font) {
+int document_height(const layout::DocumentLayout& doc, int content_width,
+                    const FontContext& fonts) {
   // Use the box tree's total height when available (includes margins/padding/borders).
   if (doc.root.margin_box.h > 0) {
     return doc.root.margin_box.h;
@@ -292,7 +304,7 @@ int document_height(const layout::DocumentLayout& doc, int content_width, const 
 
   if (!doc.title.empty()) {
     const Style title_style{3, gfx::rgb(20, 22, 28), 14, true};
-    y += line_height_any(font, title_style) + 4;
+    y += line_height_any(fonts, title_style) + 4;
   }
   if (doc.lines.empty()) {
     return y + 40;
@@ -311,7 +323,7 @@ int document_height(const layout::DocumentLayout& doc, int content_width, const 
     Style measured = style;
     apply_line_style(measured, line);
     const int indent_px = line.indent * 20;
-    y += measure_wrapped_height(font, line.text, max_width - indent_px, measured);
+    y += measure_wrapped_height(fonts, line.text, max_width - indent_px, measured);
   }
   return y + padding;
 }
@@ -320,7 +332,7 @@ void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,
                     int scroll_y,
-                    const text::Font* font) {
+                    const FontContext& fonts) {
   platform.fill_rect(area, gfx::rgb(250, 250, 248));
 
   // Step 3: paint box decorations (background / border / padding) from the box tree.
@@ -335,10 +347,10 @@ void paint_document(platform::SdlPlatform& platform,
 
   if (!doc.title.empty()) {
     const Style title_style{3, gfx::rgb(20, 22, 28), 14, true};
-    if (y + line_height_any(font, title_style) >= clip_top && y <= clip_bottom) {
-      draw_text_any(platform, font, doc.title, x0, y, title_style);
+    if (y + line_height_any(fonts, title_style) >= clip_top && y <= clip_bottom) {
+      draw_text_any(platform, fonts, doc.title, x0, y, title_style);
     }
-    y += line_height_any(font, title_style) + 4;
+    y += line_height_any(fonts, title_style) + 4;
     platform.fill_rect(gfx::Rect{x0, y - 6, std::min(max_width, 600), 1}, gfx::rgb(210, 214, 220));
   }
 
@@ -379,7 +391,7 @@ void paint_document(platform::SdlPlatform& platform,
 
     Style style = style_for(line.kind);
     apply_line_style(style, line);
-    y = paint_wrapped_line(platform, font, line.text, line_x, y, line_w, style,
+    y = paint_wrapped_line(platform, fonts, line.text, line_x, y, line_w, style,
                            clip_top, clip_bottom);
     last_box = line.box;
   }
@@ -390,7 +402,7 @@ std::string hit_test_link(const layout::DocumentLayout& doc,
                           int scroll_y,
                           int x,
                           int y,
-                          const text::Font* font) {
+                          const FontContext& fonts) {
   const int padding = 24;
   const int x0 = area.x + padding;
   const int max_width = std::max(100, area.w - padding * 2);
@@ -398,7 +410,7 @@ std::string hit_test_link(const layout::DocumentLayout& doc,
 
   if (!doc.title.empty()) {
     const Style title_style{3, gfx::rgb(20, 22, 28), 14, true};
-    ly += line_height_any(font, title_style) + 4;
+    ly += line_height_any(fonts, title_style) + 4;
   }
 
   for (const auto& line : doc.lines) {
@@ -411,14 +423,14 @@ std::string hit_test_link(const layout::DocumentLayout& doc,
     const int max_w = max_width - indent_px;
     std::size_t pos = 0;
     while (pos < line.text.size()) {
-      const std::size_t end = wrap_end_any(font, line.text, pos, max_w, style);
+      const std::size_t end = wrap_end_any(fonts, line.text, pos, max_w, style);
       if (end <= pos) break;
       std::string_view part = line.text.substr(pos, end - pos);
       if (!part.empty() && part.front() == ' ') part.remove_prefix(1);
-      const int h = line_height_any(font, style);
+      const int h = line_height_any(fonts, style);
       if (!part.empty()) {
         const int line_x = x0 + indent_px;
-        const int line_w = text_width_any(font, part, style);
+        const int line_w = text_width_any(fonts, part, style);
         if (y >= ly && y < ly + h && x >= line_x && x < line_x + line_w) {
           if (!line.href.empty()) return line.href;
         }
@@ -426,7 +438,7 @@ std::string hit_test_link(const layout::DocumentLayout& doc,
       }
       pos = end;
     }
-    if (pos == 0) ly += line_height_any(font, style);
+    if (pos == 0) ly += line_height_any(fonts, style);
   }
   return {};
 }

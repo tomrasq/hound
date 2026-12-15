@@ -256,6 +256,24 @@ std::optional<TextAlign> parse_text_align(std::string_view value) {
   return std::nullopt;
 }
 
+std::optional<gfx::Length> parse_line_height(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "normal") return std::nullopt;
+  return parse_length(v);
+}
+
+std::string parse_font_family(std::string_view value) {
+  const std::string v = trim(value);
+  // Take the first family name, strip quotes.
+  std::string out;
+  for (char c : v) {
+    if (c == ',' || c == ';') break;
+    if (c == '"' || c == '\'') continue;
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -361,6 +379,10 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     if (auto c = parse_color(decl.value)) out.border_color = *c;
   } else if (decl.property == "text-align") {
     if (auto ta = parse_text_align(decl.value)) out.text_align = *ta;
+  } else if (decl.property == "line-height") {
+    out.line_height = parse_line_height(decl.value);
+  } else if (decl.property == "font-family") {
+    out.font_family = parse_font_family(decl.value);
   }
   // display: none is parsed but not honored from author stylesheets yet:
   // many sites hide content behind JS with display:none on wrappers, and

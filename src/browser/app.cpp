@@ -29,6 +29,7 @@ namespace {
 
 const hound::text::Font* g_font = nullptr;
 const hound::text::Font* g_ui_font = nullptr;
+hound::render::FontContext g_fonts;
 
 std::string welcome_html() {
   return R"HTML(
@@ -323,7 +324,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           if (gfx::contains(layout.content_area, e.x, e.y) && state.has_document) {
             const auto href = hound::render::hit_test_link(
                 state.document, layout.content_area, static_cast<int>(state.scroll_y), e.x, e.y,
-                g_font);
+                g_fonts);
             if (!href.empty()) {
               std::string target = href;
               if (const auto base = hound::url::parse(state.current_url)) {
@@ -388,7 +389,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
 }
 
 void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area,
-                          const std::string& status, const hound::text::Font* font) {
+                          const std::string& status, const hound::render::FontContext& fonts) {
   // Small status line at bottom of content area.
   const int y = area.y + area.h - 22;
   if (y < area.y) {
@@ -397,10 +398,11 @@ void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area
   platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 28}, gfx::rgb(238, 240, 243));
   platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 1}, gfx::rgb(210, 214, 220));
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
-  if (font) {
-    const int tw = font->measure(status);
+  const text::Font* status_font = fonts.for_family("monospace");
+  if (status_font) {
+    const int tw = status_font->measure(status);
     const int x = area.x + area.w - tw - 8;
-    font->draw(draw_rect, status, x, y, gfx::rgb(90, 95, 105));
+    status_font->draw(draw_rect, status, x, y, gfx::rgb(90, 95, 105));
   } else {
     hound::text::draw_text(draw_rect, status, area.x + area.w - 100, y, 2, gfx::rgb(90, 95, 105));
   }
@@ -422,14 +424,14 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
   platform.set_clip(layout.content_area);
   if (state.has_document) {
     hound::render::paint_document(platform, layout.content_area, state.document,
-                                  static_cast<int>(state.scroll_y), g_font);
+                                  static_cast<int>(state.scroll_y), g_fonts);
   } else {
     platform.fill_rect(layout.content_area, gfx::rgb(250, 250, 248));
     hound::text::draw_text(draw_rect, "No document loaded.", layout.content_area.x + 24,
                            layout.content_area.y + 24, 2, gfx::rgb(90, 95, 105));
   }
 
-  render_chrome_status(platform, layout.content_area, state.status, g_ui_font);
+  render_chrome_status(platform, layout.content_area, state.status, g_fonts);
   platform.clear_clip();
   platform.present();
 }
@@ -448,6 +450,7 @@ int run() {
   auto font = hound::text::Font::load_default(16);
   if (font) {
     g_font = &*font;
+    g_fonts.sans = &*font;
   } else {
     std::cerr << "hound: warning: could not load system font, using bitmap fallback\n";
   }
@@ -455,6 +458,12 @@ int run() {
   auto ui_font = hound::text::Font::load_family("monospace", 13);
   if (ui_font) {
     g_ui_font = &*ui_font;
+    g_fonts.mono = &*ui_font;
+  }
+
+  auto serif_font = hound::text::Font::load_family("serif", 16);
+  if (serif_font) {
+    g_fonts.serif = &*serif_font;
   }
 
   AppState state;
@@ -500,7 +509,7 @@ int run() {
     state.url_scroll =
         ui::url_scroll_for_cursor(state.url_bar, state.url_scroll, visible_chars);
 
-    const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_font);
+    const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_fonts);
     const float max_scroll = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
     clamp_scroll(state, max_scroll);
 

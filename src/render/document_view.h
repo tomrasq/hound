@@ -9,17 +9,31 @@
 
 namespace hound::render {
 
-int document_height(const layout::DocumentLayout& doc, int content_width, const text::Font* font = nullptr);
+// Collection of loaded fonts keyed by generic family name.
+struct FontContext {
+  const text::Font* sans = nullptr;
+  const text::Font* serif = nullptr;
+  const text::Font* mono = nullptr;
+
+  const text::Font* for_family(const std::string& family) const {
+    if (family == "serif" && serif) return serif;
+    if ((family == "monospace" || family == "mono") && mono) return mono;
+    return sans;
+  }
+};
+
+int document_height(const layout::DocumentLayout& doc, int content_width,
+                    const FontContext& fonts = {});
 void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,
                     int scroll_y,
-                    const text::Font* font = nullptr);
+                    const FontContext& fonts = {});
 std::string hit_test_link(const layout::DocumentLayout& doc,
                           const gfx::Rect& area,
                           int scroll_y,
                           int x,
                           int y,
-                          const text::Font* font = nullptr);
+                          const FontContext& fonts = {});
 
 } // namespace hound::render

@@ -50,6 +50,8 @@ struct Box {
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
   css::TextAlign text_align = css::TextAlign::Left;
+  std::optional<gfx::Length> line_height;
+  std::string font_family;
 
   gfx::Length width{0.0, false, true};
   gfx::Length height{0.0, false, true};

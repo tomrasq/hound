@@ -60,6 +60,8 @@ struct ComputedStyle {
   bool text_decoration_underline = false;
   std::optional<gfx::Color> background_color;
   TextAlign text_align = TextAlign::Left;
+  std::optional<gfx::Length> line_height; // nullopt => font default ("normal")
+  std::string font_family; // e.g. "sans-serif", "serif", "monospace"
 
   gfx::Length width{0.0, false, true};
   gfx::Length height{0.0, false, true};
@@ -78,6 +80,8 @@ std::optional<int> parse_font_weight(std::string_view value);
 std::optional<gfx::Length> parse_length(std::string_view value);
 Edges parse_edge_lengths(std::string_view value);
 std::optional<TextAlign> parse_text_align(std::string_view value);
+std::optional<gfx::Length> parse_line_height(std::string_view value);
+std::string parse_font_family(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

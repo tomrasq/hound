@@ -230,6 +230,8 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     box->border_width = computed.border_width;
     box->border_color = computed.border_color;
     box->text_align = computed.text_align;
+    box->line_height = computed.line_height;
+    box->font_family = computed.font_family;
     box->parent = state.current_box;
     if (node.name == "a") {
       box->text_decoration_underline = true;
