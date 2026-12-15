@@ -1,5 +1,6 @@
 #include "layout/document_layout.h"
 
+#include <algorithm>
 #include <cctype>
 #include <string_view>
 
@@ -153,7 +154,7 @@ static int resolve_side(const std::optional<gfx::Length>& len, int containing_wi
   return static_cast<int>(len->value);
 }
 
-void size_box(Box& box, int containing_width, int x, int y) {
+void size_box(Box& box, int containing_width, int content_x, int content_y) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
 
@@ -168,6 +169,8 @@ void size_box(Box& box, int containing_width, int x, int y) {
   const int bw = resolve_side(box.border_width, containing_width, 0);
 
   int content_w;
+  // `width` (and % margins/padding/border via resolve_side) resolve against the
+  // containing block width; `auto` shrink-to-fit uses the remaining space.
   if (box.width.is_auto) {
     content_w = containing_width - ml - mr - pl - pr - bw * 2;
     if (content_w < 0) content_w = 0;
@@ -177,34 +180,46 @@ void size_box(Box& box, int containing_width, int x, int y) {
     content_w = static_cast<int>(box.width.value);
   }
 
-  box.margin_box = gfx::Rect{x, y, 0, 0};
-  box.border_box = gfx::Rect{x + ml + bw, y + mt + bw, content_w + pl + pr, 0};
-  box.padding_box = gfx::Rect{x + ml + bw + pl, y + mt + bw + pt, content_w, 0};
-  box.content_box = gfx::Rect{x + ml + bw + pl, y + mt + bw + pt, content_w, 0};
+  box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
+  box.padding_box = gfx::Rect{content_x - pl, content_y - pt,
+                              content_w + pl + pr, 0};
+  box.border_box = gfx::Rect{content_x - pl - bw, content_y - pt - bw,
+                             content_w + pl + pr + bw * 2, 0};
+  box.margin_box = gfx::Rect{content_x - pl - bw - ml, content_y - pt - bw - mt,
+                             content_w + pl + pr + bw * 2 + ml + mr, 0};
 
-  int cursor_x = box.content_box.x;
-  int cursor_y = box.content_box.y;
-  int children_height = 0;
+  // Lay out block children in the content area, collapsing adjacent vertical
+  // margins: the gap between two siblings is the larger of the upper child's
+  // bottom margin and the lower child's top margin (not the sum).
+  int cursor_y = content_y;
+  int prev_margin_bottom = 0;
+  bool first = true;
   for (auto& child : box.children) {
     if (child->display == BoxDisplay::None) continue;
-    size_box(*child, content_w, cursor_x, cursor_y);
-    cursor_y += child->margin_box.h;
-    children_height += child->margin_box.h;
+    const int child_mt = resolve_side(child->margin.top, content_w, 0);
+    const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
+    size_box(*child, content_w, content_x, cursor_y + gap);
+    prev_margin_bottom = resolve_side(child->margin.bottom, content_w, 0);
+    cursor_y = child->content_box.y + child->content_box.h;
+    first = false;
   }
 
   int content_h = 0;
   if (!box.height.is_auto) {
-    content_h = static_cast<int>(box.height.value);
+    if (box.height.percent) {
+      // Percent height needs the parent's height; deferred for now.
+      content_h = 0;
+    } else {
+      content_h = static_cast<int>(box.height.value);
+    }
   } else {
-    content_h = children_height;
+    content_h = cursor_y - content_y;
   }
 
   box.content_box.h = content_h;
   box.padding_box.h = content_h + pt + pb;
   box.border_box.h = content_h + pt + pb + bw * 2;
-  box.margin_box = gfx::Rect{x, y,
-                             ml + content_w + pl + pr + bw * 2 + mr,
-                             mt + content_h + pt + pb + bw * 2 + mb};
+  box.margin_box.h = mt + content_h + pt + pb + bw * 2 + mb;
 }
 
 struct WalkState {
