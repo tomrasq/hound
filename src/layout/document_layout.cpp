@@ -151,6 +151,50 @@ void collect_inline_segments(const Box& inline_box, std::vector<FlowSegment>& ou
   }
 }
 
+// Wrap contiguous runs of inline-level children of a flex container into
+// anonymous block-level flex items. CSS blockifies flex items and wraps
+// anonymous inline content; without this, text directly inside a flex
+// container would never be laid out or painted. Idempotent: after the first
+// pass a flex container has no loose inline children to regroup.
+void prepare_flex(Box& box) {
+  if (box.display == BoxDisplay::Flex) {
+    std::vector<std::shared_ptr<Box>> kept;
+    std::vector<std::shared_ptr<Box>> run;
+    auto flush = [&]() {
+      if (run.empty()) return;
+      auto anon = std::make_shared<Box>();
+      anon->display = BoxDisplay::Block;
+      anon->parent = &box;
+      // Inherit text-relevant style from the first inline child so the item
+      // measures/paints with the content's font.
+      const Box& src = *run.front();
+      anon->color = src.color;
+      anon->font_size_px = src.font_size_px;
+      anon->font_weight = src.font_weight;
+      anon->font_family = src.font_family;
+      anon->line_height = src.line_height;
+      anon->text_align = box.text_align;
+      anon->text_decoration_underline = src.text_decoration_underline;
+      for (auto& c : run) c->parent = anon.get();
+      anon->children = std::move(run);
+      kept.push_back(std::move(anon));
+      run.clear();
+    };
+    for (auto& child : box.children) {
+      if (child->display == BoxDisplay::None) continue;
+      if (child->display == BoxDisplay::Inline) {
+        run.push_back(std::move(child));
+      } else {
+        flush();
+        kept.push_back(std::move(child));
+      }
+    }
+    flush();
+    box.children = std::move(kept);
+  }
+  for (auto& child : box.children) prepare_flex(*child);
+}
+
 // Natural (unwrapped) content width of a box — the base main-axis size for a
 // flex item without an explicit width.
 int max_content_width(const Box& box, const InlineMetrics& metrics) {
@@ -694,6 +738,7 @@ std::vector<LineBox> flow_inline(const Box& block,
 }
 
 void size_boxes(Box& root, int containing_width, const InlineMetrics& metrics) {
+  prepare_flex(root);
   compute_widths(root, containing_width);
   size_box(root, containing_width, 0, 0, metrics, -1);
 }
