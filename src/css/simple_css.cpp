@@ -337,6 +337,14 @@ std::optional<double> parse_number(std::string_view value) {
   }
 }
 
+std::optional<Float> parse_float(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "left") return Float::Left;
+  if (v == "right") return Float::Right;
+  if (v == "none" || v == "inherit" || v == "initial") return Float::None;
+  return std::nullopt;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -487,6 +495,8 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     const std::size_t sp = v.find(' ');
     const std::string_view grow_tok = sp == std::string_view::npos ? v : v.substr(0, sp);
     if (auto n = parse_number(grow_tok)) out.flex_grow = *n;
+  } else if (decl.property == "float") {
+    if (auto f = parse_float(decl.value)) out.float_ = *f;
   }
   // NOTE: display:none is parsed but intentionally not honored from author
   // stylesheets: many sites hide content behind JS with display:none on

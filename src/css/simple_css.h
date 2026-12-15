@@ -61,6 +61,9 @@ enum class FlexDirection { Row, Column };
 enum class JustifyContent { FlexStart, Center, FlexEnd, SpaceBetween, SpaceAround };
 enum class AlignItems { Stretch, FlexStart, Center, FlexEnd };
 
+// CSS float values. Phase 3 subset: left|right only.
+enum class Float { None, Left, Right };
+
 // One value per side (unset => not specified).
 struct Edges {
   std::optional<gfx::Length> top;
@@ -94,6 +97,8 @@ struct ComputedStyle {
   std::optional<gfx::Length> row_gap;
   std::optional<gfx::Length> column_gap;
   double flex_grow = 0.0;
+
+  Float float_ = Float::None;
 };
 
 std::vector<Declaration> parse_declarations(std::string_view input);
@@ -111,6 +116,7 @@ std::optional<FlexDirection> parse_flex_direction(std::string_view value);
 std::optional<JustifyContent> parse_justify_content(std::string_view value);
 std::optional<AlignItems> parse_align_items(std::string_view value);
 std::optional<double> parse_number(std::string_view value);
+std::optional<Float> parse_float(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

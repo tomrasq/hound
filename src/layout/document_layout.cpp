@@ -464,6 +464,49 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       }
       // Block-level child: flush any pending inline group first.
       flush_group();
+
+      // Floated elements are taken out of normal flow and positioned at the
+      // top-left or top-right of the parent's content area. They do not affect
+      // the vertical cursor for subsequent block children.
+      if (child->style.float_ == css::Float::Left ||
+          child->style.float_ == css::Float::Right) {
+        int child_mt = resolve_side(child->style.margin.top, content_w, 0);
+        int child_ml = resolve_side(child->style.margin.left, content_w, 0);
+        int child_mr = resolve_side(child->style.margin.right, content_w, 0);
+        int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
+        layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1);
+        if (child->style.float_ == css::Float::Left) {
+          // Position at left edge of content area
+          child->content_box.x = content_x + child_ml;
+          child->content_box.y = cursor_y + child_mt;
+        } else {
+          // Position at right edge of content area
+          child->content_box.x = content_x + content_w - child->content_box.w - child_mr;
+          child->content_box.y = cursor_y + child_mt;
+        }
+        // Recompute derived rects after positioning
+        child->padding_box = gfx::Rect{
+            child->content_box.x - resolve_side(child->style.padding.left, content_w, 0),
+            child->content_box.y - resolve_side(child->style.padding.top, content_w, 0),
+            child->content_box.w + resolve_side(child->style.padding.left, content_w, 0) +
+                resolve_side(child->style.padding.right, content_w, 0),
+            child->content_box.h};
+        child->border_box = gfx::Rect{
+            child->padding_box.x - resolve_side(child->style.border_width, content_w, 0),
+            child->padding_box.y - resolve_side(child->style.border_width, content_w, 0),
+            child->padding_box.w + 2 * resolve_side(child->style.border_width, content_w, 0),
+            child->padding_box.h + 2 * resolve_side(child->style.border_width, content_w, 0)};
+        child->margin_box = gfx::Rect{
+            child->border_box.x - resolve_side(child->style.margin.left, content_w, 0),
+            child->border_box.y - resolve_side(child->style.margin.top, content_w, 0),
+            child->border_box.w +
+                resolve_side(child->style.margin.left, content_w, 0) +
+                resolve_side(child->style.margin.right, content_w, 0),
+            child->border_box.h +
+                resolve_side(child->style.margin.top, content_w, 0) +
+                resolve_side(child->style.margin.bottom, content_w, 0)};
+        continue;
+      }
       const int child_mt = resolve_side(child->style.margin.top, content_w, 0);
       const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
       layout_box(*child, content_w, content_x, cursor_y + gap, metrics, -1);
