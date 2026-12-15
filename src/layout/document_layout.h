@@ -81,6 +81,14 @@ struct Box {
   std::optional<gfx::Length> border_width;
   std::optional<gfx::Color> border_color;
 
+  // Flexbox: container properties + this box's flex-grow (as an item).
+  css::FlexDirection flex_direction = css::FlexDirection::Row;
+  css::JustifyContent justify_content = css::JustifyContent::FlexStart;
+  css::AlignItems align_items = css::AlignItems::Stretch;
+  std::optional<gfx::Length> row_gap;
+  std::optional<gfx::Length> column_gap;
+  double flex_grow = 0.0;
+
   gfx::Rect content_box{};
   gfx::Rect padding_box{};
   gfx::Rect border_box{};

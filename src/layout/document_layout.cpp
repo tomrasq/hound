@@ -295,6 +295,12 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     box->text_align = computed.text_align;
     box->line_height = computed.line_height;
     box->font_family = computed.font_family;
+    box->flex_direction = computed.flex_direction;
+    box->justify_content = computed.justify_content;
+    box->align_items = computed.align_items;
+    box->row_gap = computed.row_gap;
+    box->column_gap = computed.column_gap;
+    box->flex_grow = computed.flex_grow;
     box->parent = state.current_box;
     if (node.name == "a") {
       box->text_decoration_underline = true;

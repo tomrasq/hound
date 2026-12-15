@@ -293,6 +293,50 @@ std::optional<Display> parse_display(std::string_view value) {
   return std::nullopt;
 }
 
+std::optional<FlexDirection> parse_flex_direction(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "row") return FlexDirection::Row;
+  if (v == "column") return FlexDirection::Column;
+  // Reverse directions are parsed but treated as their non-reverse form.
+  if (v == "row-reverse") return FlexDirection::Row;
+  if (v == "column-reverse") return FlexDirection::Column;
+  return std::nullopt;
+}
+
+std::optional<JustifyContent> parse_justify_content(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "flex-start" || v == "start" || v == "normal") return JustifyContent::FlexStart;
+  if (v == "center") return JustifyContent::Center;
+  if (v == "flex-end" || v == "end") return JustifyContent::FlexEnd;
+  if (v == "space-between") return JustifyContent::SpaceBetween;
+  if (v == "space-around" || v == "space-evenly") return JustifyContent::SpaceAround;
+  return std::nullopt;
+}
+
+std::optional<AlignItems> parse_align_items(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "stretch" || v == "normal") return AlignItems::Stretch;
+  if (v == "flex-start" || v == "start" || v == "self-start") return AlignItems::FlexStart;
+  if (v == "center") return AlignItems::Center;
+  if (v == "flex-end" || v == "end" || v == "self-end") return AlignItems::FlexEnd;
+  return std::nullopt;  // baseline and others => stretch
+}
+
+std::optional<double> parse_number(std::string_view value) {
+  const std::string v = trim(value);
+  if (v.empty()) return std::nullopt;
+  for (char c : v) {
+    if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '+') {
+      return std::nullopt;
+    }
+  }
+  try {
+    return std::stod(v);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -404,6 +448,45 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     out.font_family = parse_font_family(decl.value);
   } else if (decl.property == "display") {
     if (auto d = parse_display(decl.value)) out.display = *d;
+  } else if (decl.property == "flex-direction") {
+    if (auto d = parse_flex_direction(decl.value)) out.flex_direction = *d;
+  } else if (decl.property == "justify-content") {
+    if (auto j = parse_justify_content(decl.value)) out.justify_content = *j;
+  } else if (decl.property == "align-items") {
+    if (auto a = parse_align_items(decl.value)) out.align_items = *a;
+  } else if (decl.property == "gap") {
+    // gap: <row> <column>?  — one value sets both axes.
+    std::vector<std::string_view> parts;
+    std::string_view v = decl.value;
+    std::size_t i = 0;
+    while (i < v.size()) {
+      while (i < v.size() && std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+      if (i >= v.size()) break;
+      const std::size_t start = i;
+      while (i < v.size() && !std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+      parts.push_back(v.substr(start, i - start));
+    }
+    if (!parts.empty()) {
+      if (auto g = parse_length(parts[0])) {
+        out.row_gap = *g;
+        out.column_gap = *g;
+      }
+      if (parts.size() >= 2) {
+        if (auto g = parse_length(parts[1])) out.column_gap = *g;
+      }
+    }
+  } else if (decl.property == "row-gap") {
+    if (auto g = parse_length(decl.value)) out.row_gap = *g;
+  } else if (decl.property == "column-gap") {
+    if (auto g = parse_length(decl.value)) out.column_gap = *g;
+  } else if (decl.property == "flex-grow") {
+    if (auto n = parse_number(decl.value)) out.flex_grow = *n;
+  } else if (decl.property == "flex") {
+    // Shorthand `flex: <grow> <shrink> <basis>` — only grow is consumed here.
+    std::string_view v = trim(decl.value);
+    const std::size_t sp = v.find(' ');
+    const std::string_view grow_tok = sp == std::string_view::npos ? v : v.substr(0, sp);
+    if (auto n = parse_number(grow_tok)) out.flex_grow = *n;
   }
   // NOTE: display:none is parsed but intentionally not honored from author
   // stylesheets: many sites hide content behind JS with display:none on

@@ -56,6 +56,11 @@ enum class Display {
   None,
 };
 
+// Flexbox properties (Phase 3 subset: no wrap, no reverse, no shrink/basis).
+enum class FlexDirection { Row, Column };
+enum class JustifyContent { FlexStart, Center, FlexEnd, SpaceBetween, SpaceAround };
+enum class AlignItems { Stretch, FlexStart, Center, FlexEnd };
+
 // One value per side (unset => not specified).
 struct Edges {
   std::optional<gfx::Length> top;
@@ -81,6 +86,14 @@ struct ComputedStyle {
   std::optional<gfx::Length> border_width;
   std::optional<gfx::Color> border_color;
   std::optional<Display> display; // nullopt => use the tag-name default
+
+  // Flexbox (container properties + per-item flex-grow).
+  FlexDirection flex_direction = FlexDirection::Row;
+  JustifyContent justify_content = JustifyContent::FlexStart;
+  AlignItems align_items = AlignItems::Stretch;
+  std::optional<gfx::Length> row_gap;
+  std::optional<gfx::Length> column_gap;
+  double flex_grow = 0.0;
 };
 
 std::vector<Declaration> parse_declarations(std::string_view input);
@@ -94,6 +107,10 @@ std::optional<TextAlign> parse_text_align(std::string_view value);
 std::optional<gfx::Length> parse_line_height(std::string_view value);
 std::string parse_font_family(std::string_view value);
 std::optional<Display> parse_display(std::string_view value);
+std::optional<FlexDirection> parse_flex_direction(std::string_view value);
+std::optional<JustifyContent> parse_justify_content(std::string_view value);
+std::optional<AlignItems> parse_align_items(std::string_view value);
+std::optional<double> parse_number(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);
