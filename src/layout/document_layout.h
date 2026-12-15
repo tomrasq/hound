@@ -18,6 +18,7 @@ struct Box;
 enum class BoxDisplay {
   Block,
   Inline,
+  Flex,
   None,
 };
 

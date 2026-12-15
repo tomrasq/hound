@@ -164,7 +164,8 @@ void paint_tree(platform::SdlPlatform& platform,
                 int clip_bottom) {
   if (box.display == layout::BoxDisplay::None) return;
   paint_box_decorations(platform, box, area, scroll_y);
-  if (box.display != layout::BoxDisplay::Block) return;
+  // Inline boxes are rendered through their parent block's line-box runs.
+  if (box.display == layout::BoxDisplay::Inline) return;
 
   const int ox = area.x + kContentPadding + box.content_box.x;
   const int oy = area.y + kContentPadding - scroll_y + box.content_box.y;
@@ -204,7 +205,8 @@ void paint_tree(platform::SdlPlatform& platform,
   }
 
   for (const auto& child : box.children) {
-    if (child->display == layout::BoxDisplay::Block) {
+    if (child->display == layout::BoxDisplay::Block ||
+        child->display == layout::BoxDisplay::Flex) {
       paint_tree(platform, *child, area, scroll_y, fonts, clip_top, clip_bottom);
     }
   }

@@ -35,7 +35,7 @@ BoxDisplay resolve_display(const css::ComputedStyle& computed, const std::string
       case css::Display::InlineBlock:
         return BoxDisplay::Inline;
       case css::Display::Flex:
-        return BoxDisplay::Block;
+        return BoxDisplay::Flex;
       case css::Display::Grid:
         return BoxDisplay::Block;
       case css::Display::None:
@@ -125,10 +125,10 @@ static int resolve_content_width(const Box& box, int containing_width) {
 // First pass: resolve content-box widths for every block box (widths depend
 // only on CSS + containing width, not on text).
 static void compute_widths(Box& box, int containing_width) {
-  if (box.display != BoxDisplay::Block) return;
+  if (box.display != BoxDisplay::Block && box.display != BoxDisplay::Flex) return;
   box.content_box.w = resolve_content_width(box, containing_width);
   for (auto& child : box.children) {
-    if (child->display == BoxDisplay::Block) {
+    if (child->display == BoxDisplay::Block || child->display == BoxDisplay::Flex) {
       compute_widths(*child, box.content_box.w);
     }
   }
@@ -151,8 +151,213 @@ void collect_inline_segments(const Box& inline_box, std::vector<FlowSegment>& ou
   }
 }
 
+// Natural (unwrapped) content width of a box — the base main-axis size for a
+// flex item without an explicit width.
+int max_content_width(const Box& box, const InlineMetrics& metrics) {
+  if (box.display == BoxDisplay::None) return 0;
+  if (!box.width.is_auto && !box.width.percent) return static_cast<int>(box.width.value);
+  if (box.width.percent) return 0;  // percentage width needs a containing width
+
+  const int pl = resolve_side(box.padding.left, 1000000, 0);
+  const int pr = resolve_side(box.padding.right, 1000000, 0);
+  const int bw = resolve_side(box.border_width, 1000000, 0);
+
+  int w = 0;
+  // Inline content: flow at an effectively unlimited width, take the line extent.
+  std::vector<FlowSegment> segs;
+  for (const auto& child : box.children) {
+    if (child->display == BoxDisplay::Inline) collect_inline_segments(*child, segs);
+  }
+  if (!segs.empty()) {
+    Box tmp;
+    tmp.text_align = box.text_align;
+    tmp.content_box.w = 1000000;
+    auto lbs = flow_inline(tmp, segs, metrics);
+    if (!lbs.empty()) {
+      int ext = 0;
+      for (const auto& r : lbs[0].runs) ext = std::max(ext, r.x + r.width);
+      w = std::max(w, ext);
+    }
+  }
+  // Block/flex children stack vertically; the widest wins.
+  for (const auto& child : box.children) {
+    if (child->display == BoxDisplay::Block || child->display == BoxDisplay::Flex) {
+      int cw = max_content_width(*child, metrics);
+      cw += resolve_side(child->margin.left, 1000000, 0);
+      cw += resolve_side(child->margin.right, 1000000, 0);
+      cw += resolve_side(child->border_width, 1000000, 0) * 2;
+      cw += resolve_side(child->padding.left, 1000000, 0);
+      cw += resolve_side(child->padding.right, 1000000, 0);
+      w = std::max(w, cw);
+    }
+  }
+  return w + pl + pr + bw * 2;
+}
+
+// Shift a box subtree by (dx, dy) — places flex items at their final positions.
+void offset_subtree(Box& box, int dx, int dy) {
+  box.content_box.x += dx;
+  box.content_box.y += dy;
+  box.padding_box.x += dx;
+  box.padding_box.y += dy;
+  box.border_box.x += dx;
+  box.border_box.y += dy;
+  box.margin_box.x += dx;
+  box.margin_box.y += dy;
+  for (auto& child : box.children) offset_subtree(*child, dx, dy);
+}
+
 void size_box(Box& box, int containing_width, int content_x, int content_y,
-              const InlineMetrics& metrics) {
+              const InlineMetrics& metrics, int override_w);
+
+// Position already-laid-out flex items: main axis via justify-content + gap,
+// cross axis via align-items. Each item's subtree is offset into place.
+void position_flex_items(const Box& box,
+                         const std::vector<Box*>& items,
+                         const std::vector<int>& main_sz,
+                         const std::vector<int>& cross_sz,
+                         int container_main,
+                         int container_cross,
+                         int content_x,
+                         int content_y,
+                         int main_gap,
+                         bool is_row) {
+  const int n = static_cast<int>(items.size());
+  int item_total = 0;
+  for (int b : main_sz) item_total += b;
+  const int gaps_total = main_gap * (n - 1);
+
+  int cursor = is_row ? content_x : content_y;  // main-axis origin
+  int step = main_gap;
+  switch (box.justify_content) {
+    case css::JustifyContent::Center:
+      cursor += (container_main - item_total - gaps_total) / 2;
+      break;
+    case css::JustifyContent::FlexEnd:
+      cursor += (container_main - item_total - gaps_total);
+      break;
+    case css::JustifyContent::SpaceBetween:
+      step = n > 1 ? (container_main - item_total) / (n - 1) : main_gap;
+      break;
+    case css::JustifyContent::SpaceAround: {
+      const int unit = n > 0 ? (container_main - item_total) / n : 0;
+      cursor += unit / 2;
+      step = main_gap + unit;
+      break;
+    }
+    case css::JustifyContent::FlexStart:
+    default:
+      break;
+  }
+
+  for (int i = 0; i < n; ++i) {
+    const int main_pos = cursor;
+    int cross_pos = is_row ? content_y : content_x;
+    switch (box.align_items) {
+      case css::AlignItems::Center:
+        cross_pos += (container_cross - cross_sz[i]) / 2;
+        break;
+      case css::AlignItems::FlexEnd:
+        cross_pos += (container_cross - cross_sz[i]);
+        break;
+      case css::AlignItems::Stretch:
+      case css::AlignItems::FlexStart:
+      default:
+        break;
+    }
+    Box* it = items[i];
+    const int dx = is_row ? (main_pos - it->content_box.x) : (cross_pos - it->content_box.x);
+    const int dy = is_row ? (cross_pos - it->content_box.y) : (main_pos - it->content_box.y);
+    offset_subtree(*it, dx, dy);
+    cursor += main_sz[i] + step;
+  }
+}
+
+// Lay out a flex container's block-level children along the main axis and
+// return the container's content height. Phase 3 subset: no wrap, no reverse.
+int layout_flex(Box& box, int content_w, int content_x, int content_y,
+                const InlineMetrics& metrics) {
+  std::vector<Box*> items;
+  for (auto& child : box.children) {
+    if (child->display == BoxDisplay::Block || child->display == BoxDisplay::Flex) {
+      items.push_back(child.get());
+    }
+  }
+  const int n = static_cast<int>(items.size());
+  if (n == 0) return 0;
+
+  const bool is_row = box.flex_direction == css::FlexDirection::Row;
+  const int row_gap = box.row_gap ? resolve_side(*box.row_gap, content_w, 0) : 0;
+  const int col_gap = box.column_gap ? resolve_side(*box.column_gap, content_w, 0) : 0;
+  const int main_gap = is_row ? col_gap : row_gap;
+
+  std::vector<int> main_sz(n, 0);   // item size along the main axis
+  std::vector<int> cross_sz(n, 0);  // item size along the cross axis
+  double total_grow = 0;
+  for (int i = 0; i < n; ++i) total_grow += items[i]->flex_grow;
+
+  // Base main sizes.
+  if (is_row) {
+    for (int i = 0; i < n; ++i) {
+      main_sz[i] = (!items[i]->width.is_auto && !items[i]->width.percent)
+                       ? resolve_content_width(*items[i], content_w)
+                       : max_content_width(*items[i], metrics);
+    }
+    int used = main_gap * (n - 1);
+    for (int b : main_sz) used += b;
+    const int free_space = content_w - used;
+    if (free_space > 0 && total_grow > 0) {
+      for (int i = 0; i < n; ++i) {
+        main_sz[i] += static_cast<int>(free_space * items[i]->flex_grow / total_grow);
+      }
+    }
+    // Lay items out at their main width; cross size = resulting height.
+    int max_cross = 0;
+    for (int i = 0; i < n; ++i) {
+      size_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i]);
+      cross_sz[i] = items[i]->border_box.h;
+      max_cross = std::max(max_cross, cross_sz[i]);
+    }
+    int container_cross = max_cross;
+    if (!box.height.is_auto && !box.height.percent) {
+      container_cross = static_cast<int>(box.height.value);
+    }
+    position_flex_items(box, items, main_sz, cross_sz, content_w, container_cross,
+                        content_x, content_y, main_gap, is_row);
+    return container_cross;
+  }
+
+  // Column: cross axis is horizontal; items stretch to the container width by
+  // default, main size = resulting height.
+  int max_cross_w = 0;
+  for (int i = 0; i < n; ++i) {
+    const int item_w = (!items[i]->width.is_auto && !items[i]->width.percent)
+                           ? resolve_content_width(*items[i], content_w)
+                           : content_w;
+    cross_sz[i] = item_w;
+    size_box(*items[i], item_w, content_x, content_y, metrics, item_w);
+    main_sz[i] = items[i]->border_box.h;
+    max_cross_w = std::max(max_cross_w, items[i]->margin_box.w);
+  }
+  int container_main = main_gap * (n - 1);
+  for (int b : main_sz) container_main += b;
+  if (!box.height.is_auto && !box.height.percent) {
+    const int explicit_h = static_cast<int>(box.height.value);
+    const int free_space = explicit_h - container_main;
+    if (free_space > 0 && total_grow > 0) {
+      for (int i = 0; i < n; ++i) {
+        main_sz[i] += static_cast<int>(free_space * items[i]->flex_grow / total_grow);
+      }
+      container_main = explicit_h;
+    }
+  }
+  position_flex_items(box, items, main_sz, cross_sz, container_main, max_cross_w,
+                      content_x, content_y, main_gap, is_row);
+  return container_main;
+}
+
+void size_box(Box& box, int containing_width, int content_x, int content_y,
+              const InlineMetrics& metrics, int override_w) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
 
@@ -166,7 +371,8 @@ void size_box(Box& box, int containing_width, int content_x, int content_y,
   const int pl = resolve_side(box.padding.left, containing_width, 0);
   const int bw = resolve_side(box.border_width, containing_width, 0);
 
-  const int content_w = resolve_content_width(box, containing_width);
+  const int content_w = override_w >= 0 ? override_w
+                                        : resolve_content_width(box, containing_width);
 
   box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
   box.padding_box = gfx::Rect{content_x - pl, content_y - pt, content_w + pl + pr, 0};
@@ -175,49 +381,53 @@ void size_box(Box& box, int containing_width, int content_x, int content_y,
   box.margin_box = gfx::Rect{content_x - pl - bw - ml, content_y - pt - bw - mt,
                              content_w + pl + pr + bw * 2 + ml + mr, 0};
 
-  // Walk children in order. Consecutive inline-level children accumulate into a
-  // group that is flowed into line boxes; block-level children are sized
-  // recursively and stacked, collapsing adjacent vertical margins.
   box.line_boxes.clear();
-  int cursor_y = content_y;
-  int prev_margin_bottom = 0;
-  bool first = true;
-  std::vector<FlowSegment> group;
+  int content_h = 0;
+  if (box.display == BoxDisplay::Flex) {
+    content_h = layout_flex(box, content_w, content_x, content_y, metrics);
+  } else {
+    // Walk children in order. Consecutive inline-level children accumulate into
+    // a group that is flowed into line boxes; block-level children are sized
+    // recursively and stacked, collapsing adjacent vertical margins.
+    int cursor_y = content_y;
+    int prev_margin_bottom = 0;
+    bool first = true;
+    std::vector<FlowSegment> group;
 
-  auto flush_group = [&]() {
-    if (group.empty()) return;
-    auto lbs = flow_inline(box, group, metrics);
-    const int base = cursor_y - content_y;
-    int group_h = 0;
-    if (!lbs.empty()) {
-      group_h = lbs.back().y + lbs.back().height - base;
-    }
-    for (auto& lb : lbs) {
-      lb.y += base;
-      box.line_boxes.push_back(std::move(lb));
-    }
-    cursor_y += group_h;
-    group.clear();
-  };
+    auto flush_group = [&]() {
+      if (group.empty()) return;
+      auto lbs = flow_inline(box, group, metrics);
+      const int base = cursor_y - content_y;
+      int group_h = 0;
+      if (!lbs.empty()) {
+        group_h = lbs.back().y + lbs.back().height - base;
+      }
+      for (auto& lb : lbs) {
+        lb.y += base;
+        box.line_boxes.push_back(std::move(lb));
+      }
+      cursor_y += group_h;
+      group.clear();
+    };
 
-  for (auto& child : box.children) {
-    if (child->display == BoxDisplay::None) continue;
-    if (child->display == BoxDisplay::Inline) {
-      collect_inline_segments(*child, group);
-      continue;
+    for (auto& child : box.children) {
+      if (child->display == BoxDisplay::None) continue;
+      if (child->display == BoxDisplay::Inline) {
+        collect_inline_segments(*child, group);
+        continue;
+      }
+      // Block-level child: flush any pending inline group first.
+      flush_group();
+      const int child_mt = resolve_side(child->margin.top, content_w, 0);
+      const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
+      size_box(*child, content_w, content_x, cursor_y + gap, metrics, -1);
+      prev_margin_bottom = resolve_side(child->margin.bottom, content_w, 0);
+      cursor_y = child->content_box.y + child->content_box.h;
+      first = false;
     }
-    // Block-level child: flush any pending inline group first.
     flush_group();
-    const int child_mt = resolve_side(child->margin.top, content_w, 0);
-    const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
-    size_box(*child, content_w, content_x, cursor_y + gap, metrics);
-    prev_margin_bottom = resolve_side(child->margin.bottom, content_w, 0);
-    cursor_y = child->content_box.y + child->content_box.h;
-    first = false;
+    content_h = cursor_y - content_y;
   }
-  flush_group();
-
-  int content_h = cursor_y - content_y;
   if (!box.height.is_auto) {
     if (!box.height.percent) {
       content_h = static_cast<int>(box.height.value);
@@ -485,7 +695,7 @@ std::vector<LineBox> flow_inline(const Box& block,
 
 void size_boxes(Box& root, int containing_width, const InlineMetrics& metrics) {
   compute_widths(root, containing_width);
-  size_box(root, containing_width, 0, 0, metrics);
+  size_box(root, containing_width, 0, 0, metrics, -1);
 }
 
 } // namespace hound::layout
