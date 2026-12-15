@@ -175,6 +175,43 @@ int measure_wrapped_height(const text::Font* font,
   return height;
 }
 
+void paint_box(platform::SdlPlatform& platform,
+               const layout::Box& box,
+               const gfx::Rect& area,
+               int scroll_y) {
+  if (box.display == layout::BoxDisplay::None) return;
+
+  const int ox = area.x;
+  const int oy = area.y - scroll_y;
+
+  auto screen = [&](const gfx::Rect& r) {
+    return gfx::Rect{ox + r.x, oy + r.y, r.w, r.h};
+  };
+
+  // Background fills the padding box (content + padding).
+  if (box.background_color) {
+    platform.fill_rect(screen(box.padding_box), *box.background_color);
+  }
+
+  // Border: draw a frame just outside the padding box.
+  int bw = 0;
+  if (box.border_width) {
+    const auto& len = *box.border_width;
+    if (!len.is_auto && !len.percent) bw = static_cast<int>(len.value);
+  }
+  if (box.border_color && bw > 0) {
+    const gfx::Rect pb = screen(box.padding_box);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y - bw, pb.w + 2 * bw, bw}, *box.border_color);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y + pb.h, pb.w + 2 * bw, bw}, *box.border_color);
+    platform.fill_rect(gfx::Rect{pb.x - bw, pb.y, bw, pb.h}, *box.border_color);
+    platform.fill_rect(gfx::Rect{pb.x + pb.w, pb.y, bw, pb.h}, *box.border_color);
+  }
+
+  for (const auto& child : box.children) {
+    paint_box(platform, *child, area, scroll_y);
+  }
+}
+
 int paint_wrapped_line(platform::SdlPlatform& platform,
                        const text::Font* font,
                        std::string_view text,
@@ -250,6 +287,9 @@ void paint_document(platform::SdlPlatform& platform,
                     int scroll_y,
                     const text::Font* font) {
   platform.fill_rect(area, gfx::rgb(250, 250, 248));
+
+  // Step 3: paint box decorations (background / border / padding) from the box tree.
+  paint_box(platform, doc.root, area, scroll_y);
 
   const int padding = 24;
   const int x0 = area.x + padding;
