@@ -35,9 +35,21 @@ struct MouseButtonDown {
   std::uint8_t button = 0;
 };
 
-struct MouseWheel {
+struct MouseButtonUp {
   int x = 0;
   int y = 0;
+  std::uint8_t button = 0;
+};
+
+struct MouseMotion {
+  int x = 0;
+  int y = 0;
+  bool left_down = false;
+};
+
+struct MouseWheel {
+  float x = 0.0f;
+  float y = 0.0f;
   int mouse_x = 0;
   int mouse_y = 0;
 };
@@ -51,6 +63,6 @@ struct KeyDown {
   bool ctrl = false;
 };
 
-using Event = std::variant<Quit, WindowResized, MouseButtonDown, MouseWheel, TextInput, KeyDown>;
+using Event = std::variant<Quit, WindowResized, MouseButtonDown, MouseButtonUp, MouseMotion, MouseWheel, TextInput, KeyDown>;
 
 } // namespace hound::platform

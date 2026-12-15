@@ -23,7 +23,7 @@ struct Glyph {
   int advance = 0; // pixels
 };
 
-std::string find_default_font_path() {
+std::string find_font_path(const std::string& family) {
   std::string path;
   FcConfig* config = FcInitLoadConfigAndFonts();
   if (!config) {
@@ -31,7 +31,7 @@ std::string find_default_font_path() {
   }
 
   FcPattern* pat = FcPatternCreate();
-  FcPatternAddString(pat, FC_FAMILY, reinterpret_cast<const FcChar8*>("sans-serif"));
+  FcPatternAddString(pat, FC_FAMILY, reinterpret_cast<const FcChar8*>(family.c_str()));
   FcConfigSubstitute(config, pat, FcMatchPattern);
   FcDefaultSubstitute(pat);
 
@@ -138,12 +138,12 @@ Font::~Font() {
 Font::Font(Font&&) noexcept = default;
 Font& Font::operator=(Font&&) noexcept = default;
 
-std::optional<Font> Font::load_default(int pixel_size) {
+std::optional<Font> Font::load_family(const std::string& family, int pixel_size) {
   Font font;
   if (FT_Init_FreeType(&font.impl_->ft) != 0) {
     return std::nullopt;
   }
-  const std::string path = find_default_font_path();
+  const std::string path = find_font_path(family);
   if (path.empty()) {
     return std::nullopt;
   }
@@ -153,6 +153,10 @@ std::optional<Font> Font::load_default(int pixel_size) {
   font.impl_->pixel_size = pixel_size;
   FT_Set_Pixel_Sizes(font.impl_->face, 0, static_cast<FT_UInt>(pixel_size));
   return font;
+}
+
+std::optional<Font> Font::load_default(int pixel_size) {
+  return load_family("sans-serif", pixel_size);
 }
 
 int Font::measure(std::string_view text) const {

@@ -151,7 +151,9 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
                                           ? compute_style(node, rules)
                                           : css::ComputedStyle{};
-  if (computed.display_none) {
+  // Many sites hide <body> until JS runs; ignore that when JS is not executing.
+  const bool allow_display_none = !(node.name == "body" || node.name == "html");
+  if (computed.display_none && allow_display_none) {
     return;
   }
 

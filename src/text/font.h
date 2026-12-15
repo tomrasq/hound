@@ -13,6 +13,7 @@ namespace hound::text {
 class Font {
 public:
   static std::optional<Font> load_default(int pixel_size);
+  static std::optional<Font> load_family(const std::string& family, int pixel_size);
   ~Font();
   Font(Font&&) noexcept;
   Font& operator=(Font&&) noexcept;

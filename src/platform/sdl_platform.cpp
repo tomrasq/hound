@@ -51,16 +51,23 @@ std::optional<Event> translate_event(const SDL_Event& e) {
     return std::nullopt;
   case SDL_MOUSEBUTTONDOWN:
     return Event{MouseButtonDown{e.button.x, e.button.y, e.button.button}};
+  case SDL_MOUSEBUTTONUP:
+    return Event{MouseButtonUp{e.button.x, e.button.y, e.button.button}};
+  case SDL_MOUSEMOTION:
+    return Event{MouseMotion{e.motion.x, e.motion.y, (e.motion.state & SDL_BUTTON_LMASK) != 0}};
   case SDL_MOUSEWHEEL: {
     int mx = 0;
     int my = 0;
     SDL_GetMouseState(&mx, &my);
-    int dy = e.wheel.y;
+    float dy = e.wheel.preciseY;
+    float dx = e.wheel.preciseX;
     if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
       dy = -dy;
+      dx = -dx;
     }
-    // Natural scrolling: wheel up (dy > 0) increases scroll offset (content moves up).
-    return Event{MouseWheel{e.wheel.x, dy, mx, my}};
+    // Natural scrolling: wheel/gesture up => content moves up => scroll down.
+    // SDL gives positive y when scrolling up/away; negate so positive means scroll down.
+    return Event{MouseWheel{dx, -dy, mx, my}};
   }
   case SDL_TEXTINPUT:
     return Event{TextInput{std::string(e.text.text)}};
@@ -174,6 +181,15 @@ void SdlPlatform::fill_rect(const gfx::Rect& rect, gfx::Color color) {
   SDL_SetRenderDrawColor(impl_->renderer, color.r, color.g, color.b, color.a);
   SDL_Rect r{rect.x, rect.y, rect.w, rect.h};
   SDL_RenderFillRect(impl_->renderer, &r);
+}
+
+void SdlPlatform::set_clip(const gfx::Rect& rect) {
+  SDL_Rect r{rect.x, rect.y, rect.w, rect.h};
+  SDL_RenderSetClipRect(impl_->renderer, &r);
+}
+
+void SdlPlatform::clear_clip() {
+  SDL_RenderSetClipRect(impl_->renderer, nullptr);
 }
 
 void SdlPlatform::present() {

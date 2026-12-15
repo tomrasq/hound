@@ -28,6 +28,7 @@ namespace hound::browser {
 namespace {
 
 const hound::text::Font* g_font = nullptr;
+const hound::text::Font* g_ui_font = nullptr;
 
 std::string welcome_html() {
   return R"HTML(
@@ -59,6 +60,57 @@ std::optional<std::string> read_file(const std::string& path) {
   return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
+bool starts_with(std::string_view value, std::string_view prefix) {
+  return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
+}
+
+bool looks_like_host_or_url_input(std::string_view input) {
+  if (input.empty()) return false;
+  for (char c : input) {
+    if (std::isspace(static_cast<unsigned char>(c))) return false;
+  }
+  if (starts_with(input, "localhost") || starts_with(input, "localhost:")) return true;
+  if (input.find("://") != std::string_view::npos) return true;
+  return input.find('.') != std::string_view::npos;
+}
+
+std::string normalize_user_input(std::string_view input) {
+  std::string trimmed(input);
+  // trim spaces
+  while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
+  while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
+  if (trimmed.empty()) return trimmed;
+
+  if (const auto parsed = hound::url::parse(trimmed)) {
+    if (parsed->scheme == "http" || parsed->scheme == "https" || parsed->scheme == "file" || parsed->scheme == "about") {
+      return parsed->to_string();
+    }
+  }
+
+  const bool looks_like_path = starts_with(trimmed, "/") || starts_with(trimmed, "./") ||
+                               starts_with(trimmed, "../") || starts_with(trimmed, "~") ||
+                               trimmed.find('\\') != std::string::npos;
+  if (looks_like_path) {
+    // Convert to file:// URL for consistency.
+    if (starts_with(trimmed, "/")) return "file://" + trimmed;
+    return trimmed;
+  }
+
+  const bool has_slash = trimmed.find('/') != std::string::npos;
+  if (has_slash && !looks_like_host_or_url_input(trimmed)) {
+    return trimmed;
+  }
+
+  if (looks_like_host_or_url_input(trimmed)) {
+    if (trimmed.find("://") == std::string::npos) {
+      return "https://" + trimmed;
+    }
+    return trimmed;
+  }
+
+  return trimmed;
+}
+
 struct LoadResult {
   std::string source_name;
   std::string html;
@@ -67,9 +119,25 @@ struct LoadResult {
 };
 
 LoadResult load_url(const std::string& input) {
-  const auto parsed = hound::url::parse(input);
+  const std::string normalized = normalize_user_input(input);
+  auto parsed = hound::url::parse(normalized);
   if (!parsed) {
+    // Try as plain local path.
+    if (!normalized.empty() && (starts_with(normalized, "/") || starts_with(normalized, "./") ||
+                                starts_with(normalized, "../") || starts_with(normalized, "~"))) {
+      auto html = read_file(normalized);
+      if (!html) return {normalized, {}, "Could not read file", false};
+      return {normalized, std::move(*html), {}, true};
+    }
     return {input, {}, "Invalid URL", false};
+  }
+
+  if (parsed->scheme.empty()) {
+    auto html = read_file(parsed->path);
+    if (!html) {
+      return {normalized, {}, "Could not read file", false};
+    }
+    return {normalized, std::move(*html), {}, true};
   }
 
   if (parsed->scheme == "about") {
@@ -105,7 +173,12 @@ LoadResult load_url(const std::string& input) {
   return {parsed->to_string(), {}, "Unsupported URL scheme", false};
 }
 
-AppState navigate(AppState state, std::string target) {
+AppState navigate(AppState state, std::string target, bool push_history = true) {
+  if (push_history && !state.current_url.empty()) {
+    state.history_back.push_back(state.current_url);
+    state.history_forward.clear();
+  }
+
   const auto loaded = load_url(target);
   if (!loaded.ok) {
     state.status = "Load failed: " + loaded.error + " (" + target + ")";
@@ -130,25 +203,11 @@ AppState navigate(AppState state, std::string target) {
   return state;
 }
 
-void update_scroll(AppState& state, float max_scroll) {
-  if (state.scroll_target_y < 0.0f) state.scroll_target_y = 0.0f;
-  if (state.scroll_target_y > max_scroll) state.scroll_target_y = max_scroll;
-
-  const float diff = state.scroll_target_y - state.scroll_y;
-  const float abs_diff = std::fabs(diff);
-  if (abs_diff < 0.5f) {
-    state.scroll_y = state.scroll_target_y;
-    state.scroll_velocity = 0.0f;
-    return;
-  }
-
-  // Linear acceleration, no ease.
-  const float accel = 140.0f;     // px/frame^2 (at ~60fps)
-  const float max_velocity = 90.0f; // px/frame cap
-  state.scroll_velocity = std::min(state.scroll_velocity + accel, max_velocity);
-
-  const float step = std::min(state.scroll_velocity, abs_diff);
-  state.scroll_y += (diff > 0.0f) ? step : -step;
+void clamp_scroll(AppState& state, float max_scroll) {
+  if (state.scroll_y < 0.0f) state.scroll_y = 0.0f;
+  if (state.scroll_y > max_scroll) state.scroll_y = max_scroll;
+  state.scroll_target_y = state.scroll_y;
+  state.scroll_velocity = 0.0f;
 }
 
 AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlPlatform& platform) {
@@ -186,8 +245,27 @@ AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlP
   case Key::End:
     state.url_bar = ui::move_end(std::move(state.url_bar));
     return state;
-  case Key::Enter:
-    return navigate(std::move(state), state.url_bar.text);
+  case Key::Enter: {
+    std::string target = state.url_bar.text;
+    // Auto-prefix https:// for domain-like input.
+    if (!target.empty()) {
+      const auto parsed = hound::url::parse(target);
+      const bool has_scheme = parsed.has_value() &&
+                              (parsed->scheme == "http" || parsed->scheme == "https" || parsed->scheme == "file");
+      const bool is_about = target.rfind("about:", 0) == 0;
+      const bool looks_like_path = starts_with(target, "/") || starts_with(target, "./") ||
+                                   starts_with(target, "../") || starts_with(target, "~") ||
+                                   target.find('\\') != std::string_view::npos;
+      const bool has_slash = target.find('/') != std::string::npos;
+      if (!has_scheme && !is_about && !looks_like_path && !(has_slash && !looks_like_host_or_url_input(target))) {
+        if (looks_like_host_or_url_input(target)) {
+          target = "https://" + target;
+          state.url_bar = ui::set_text(state.url_bar, target);
+        }
+      }
+    }
+    return navigate(std::move(state), std::move(target));
+  }
   case Key::Escape:
     state.running = false;
     return state;
@@ -209,17 +287,33 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           state.window_height = e.height;
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {
-          const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
           const bool in_url = gfx::contains(layout.url_box, e.x, e.y);
           state.url_bar.focused = in_url;
+          state.url_dragging = false;
           if (in_url) {
             const int rel_x = e.x - layout.text_x;
-            const int index = rel_x / ui::kCharAdvance;
+            const int adv = ui::url_char_advance(g_ui_font);
+            const int index = adv > 0 ? rel_x / adv : 0;
             const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
             const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
             state.url_bar.cursor = std::min(state.url_bar.text.size(), base + clamped);
             state.url_bar.selection_anchor = state.url_bar.cursor;
+            state.url_dragging = true;
             return state;
+          }
+
+          if (gfx::contains(layout.back_button, e.x, e.y) && !state.history_back.empty()) {
+            const std::string target = state.history_back.back();
+            state.history_back.pop_back();
+            state.history_forward.push_back(state.current_url);
+            return navigate(std::move(state), target, false);
+          }
+          if (gfx::contains(layout.forward_button, e.x, e.y) && !state.history_forward.empty()) {
+            const std::string target = state.history_forward.back();
+            state.history_forward.pop_back();
+            state.history_back.push_back(state.current_url);
+            return navigate(std::move(state), target, false);
           }
 
           if (gfx::contains(layout.content_area, e.x, e.y) && state.has_document) {
@@ -237,11 +331,36 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
             }
           }
           return state;
+        } else if constexpr (std::is_same_v<T, platform::MouseButtonUp>) {
+          state.url_dragging = false;
+          return state;
+        } else if constexpr (std::is_same_v<T, platform::MouseMotion>) {
+          if (state.url_dragging && e.left_down && state.url_bar.focused) {
+            const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+            const int rel_x = e.x - layout.text_x;
+            const int adv = ui::url_char_advance(g_ui_font);
+            const int index = adv > 0 ? rel_x / adv : 0;
+            const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
+            const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
+            state.url_bar.cursor = std::min(state.url_bar.text.size(), base + clamped);
+          } else if (!e.left_down) {
+            state.url_dragging = false;
+          }
+          return state;
         } else if constexpr (std::is_same_v<T, platform::MouseWheel>) {
-          const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
           if (gfx::contains(layout.content_area, e.mouse_x, e.mouse_y)) {
-            state.scroll_target_y += static_cast<float>(e.y) * 80.0f;
-            if (state.scroll_target_y < 0.0f) {
+            // Direct scroll with speed-based acceleration (no inertia/ease after stop).
+            // Small deltas stay pixel-smooth; faster finger movement scrolls farther.
+            const float d = e.y;
+            const float ad = std::fabs(d);
+            constexpr float kBase = 5.0f;   // px per scroll unit at slow speed
+            constexpr float kAccel = 3.0f;  // extra px per (unit^2) for faster movement
+            state.scroll_y += d * (kBase + kAccel * ad);
+            state.scroll_target_y = state.scroll_y;
+            state.scroll_velocity = 0.0f;
+            if (state.scroll_y < 0.0f) {
+              state.scroll_y = 0.0f;
               state.scroll_target_y = 0.0f;
             }
           }
@@ -264,7 +383,8 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
       event);
 }
 
-void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area, const std::string& status) {
+void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area,
+                          const std::string& status, const hound::text::Font* font) {
   // Small status line at bottom of content area.
   const int y = area.y + area.h - 22;
   if (y < area.y) {
@@ -273,11 +393,17 @@ void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area
   platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 28}, gfx::rgb(238, 240, 243));
   platform.fill_rect(gfx::Rect{area.x, y - 6, area.w, 1}, gfx::rgb(210, 214, 220));
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
-  hound::text::draw_text(draw_rect, status, area.x + 10, y, 2, gfx::rgb(90, 95, 105));
+  if (font) {
+    const int tw = font->measure(status);
+    const int x = area.x + area.w - tw - 8;
+    font->draw(draw_rect, status, x, y, gfx::rgb(90, 95, 105));
+  } else {
+    hound::text::draw_text(draw_rect, status, area.x + area.w - 100, y, 2, gfx::rgb(90, 95, 105));
+  }
 }
 
 void render(platform::SdlPlatform& platform, const AppState& state) {
-  const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+  const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
   platform.clear(gfx::rgb(250, 250, 248));
 
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
@@ -285,8 +411,11 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
     hound::text::draw_text(draw_rect, text, x, y, scale, color);
   };
 
-  ui::draw_top_bar(layout, state.url_bar, state.url_scroll, draw_rect, draw_text);
+  ui::draw_top_bar(layout, state.url_bar, state.url_scroll,
+                   !state.history_back.empty(), !state.history_forward.empty(),
+                   g_ui_font, draw_rect, draw_text);
 
+  platform.set_clip(layout.content_area);
   if (state.has_document) {
     hound::render::paint_document(platform, layout.content_area, state.document,
                                   static_cast<int>(state.scroll_y), g_font);
@@ -296,7 +425,8 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
                            layout.content_area.y + 24, 2, gfx::rgb(90, 95, 105));
   }
 
-  render_chrome_status(platform, layout.content_area, state.status);
+  render_chrome_status(platform, layout.content_area, state.status, g_ui_font);
+  platform.clear_clip();
   platform.present();
 }
 
@@ -318,11 +448,16 @@ int run() {
     std::cerr << "hound: warning: could not load system font, using bitmap fallback\n";
   }
 
+  auto ui_font = hound::text::Font::load_family("monospace", 13);
+  if (ui_font) {
+    g_ui_font = &*ui_font;
+  }
+
   AppState state;
   const auto initial_size = platform->window_size();
   state.window_width = initial_size.w;
   state.window_height = initial_size.h;
-  state = navigate(std::move(state), state.current_url);
+  state = navigate(std::move(state), state.current_url, false);
 
   while (state.running) {
     while (auto event = platform->poll_event()) {
@@ -354,15 +489,16 @@ int run() {
       state = apply_event(std::move(state), *event, *platform);
     }
 
-    const auto layout = ui::layout_top_bar(state.window_width, state.window_height);
+    const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+    const int url_adv = ui::url_char_advance(g_ui_font);
     const int visible_chars =
-        std::max(1, (layout.url_box.w - (ui::kUrlBoxInsetX * 2)) / ui::kCharAdvance);
+        std::max(1, (layout.url_box.w - (ui::kUrlBoxInsetX * 2)) / std::max(1, url_adv));
     state.url_scroll =
         ui::url_scroll_for_cursor(state.url_bar, state.url_scroll, visible_chars);
 
     const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_font);
     const float max_scroll = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
-    update_scroll(state, max_scroll);
+    clamp_scroll(state, max_scroll);
 
     render(*platform, state);
     platform->wait_event_timeout(16);

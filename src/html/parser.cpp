@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,7 +42,78 @@ bool is_raw_text_element(const std::string& name) {
   return name == "script" || name == "style";
 }
 
+std::string decode_entities(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    if (input[i] != '&') {
+      out.push_back(input[i]);
+      continue;
+    }
+    const std::size_t semi = input.find(';', i + 1);
+    if (semi == std::string_view::npos || semi - i > 32) {
+      out.push_back(input[i]);
+      continue;
+    }
+    const auto ent = input.substr(i + 1, semi - (i + 1));
+    if (ent == "amp") { out.push_back('&'); i = semi; continue; }
+    if (ent == "lt") { out.push_back('<'); i = semi; continue; }
+    if (ent == "gt") { out.push_back('>'); i = semi; continue; }
+    if (ent == "quot") { out.push_back('"'); i = semi; continue; }
+    if (ent == "apos" || ent == "#39") { out.push_back('\''); i = semi; continue; }
+    if (ent == "nbsp") { out.push_back(' '); i = semi; continue; }
+    if (!ent.empty() && ent[0] == '#') {
+      std::uint32_t cp = 0;
+      bool ok = false;
+      if (ent.size() > 2 && (ent[1] == 'x' || ent[1] == 'X')) {
+        ok = true;
+        for (std::size_t k = 2; k < ent.size(); ++k) {
+          char c = ent[k];
+          unsigned v;
+          if (c >= '0' && c <= '9') v = c - '0';
+          else if (c >= 'a' && c <= 'f') v = 10 + (c - 'a');
+          else if (c >= 'A' && c <= 'F') v = 10 + (c - 'A');
+          else { ok = false; break; }
+          cp = (cp << 4) | v;
+        }
+      } else {
+        ok = true;
+        for (std::size_t k = 1; k < ent.size(); ++k) {
+          char c = ent[k];
+          if (c < '0' || c > '9') { ok = false; break; }
+          cp = cp * 10 + static_cast<unsigned>(c - '0');
+        }
+      }
+      if (ok && cp > 0) {
+        // Encode as UTF-8
+        if (cp < 0x80) out.push_back(static_cast<char>(cp));
+        else if (cp < 0x800) {
+          out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+          out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+          out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+          out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+          out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+          out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+          out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+          out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+          out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        i = semi;
+        continue;
+      }
+    }
+    out.push_back(input[i]);
+  }
+  return out;
+}
+
 void append_text(dom::Node& parent, std::string text) {
+  if (text.empty()) {
+    return;
+  }
+  text = decode_entities(text);
   if (text.empty()) {
     return;
   }

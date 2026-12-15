@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include "layout/document_layout.h"
 #include "ui/url_bar.h"
@@ -21,6 +22,9 @@ struct AppState {
   float scroll_y = 0.0f;
   float scroll_target_y = 0.0f;
   float scroll_velocity = 0.0f;
+  std::vector<std::string> history_back;
+  std::vector<std::string> history_forward;
+  bool url_dragging = false;
 };
 
 int run();

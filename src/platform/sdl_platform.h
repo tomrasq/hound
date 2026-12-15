@@ -33,6 +33,8 @@ public:
 
   void clear(gfx::Color color);
   void fill_rect(const gfx::Rect& rect, gfx::Color color);
+  void set_clip(const gfx::Rect& rect);
+  void clear_clip();
   void present();
 
   gfx::Rect window_size() const;
