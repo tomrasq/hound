@@ -22,6 +22,11 @@ struct FontContext {
   }
 };
 
+// Wrapped pixel height of a single line at a given content width, measured
+// exactly as paint does (same style/font resolution). Used by layout to size
+// box heights from text content.
+int measure_line_height(const FontContext& fonts, const layout::Line& line, int content_width);
+
 int document_height(const layout::DocumentLayout& doc, int content_width,
                     const FontContext& fonts = {});
 void paint_document(platform::SdlPlatform& platform,

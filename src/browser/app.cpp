@@ -31,6 +31,15 @@ const hound::text::Font* g_font = nullptr;
 const hound::text::Font* g_ui_font = nullptr;
 hound::render::FontContext g_fonts;
 
+// Sizes the document's box tree, measuring text heights with the same font
+// pipeline used for painting so box geometry and paint stay consistent.
+void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
+  hound::layout::size_boxes(doc.root, containing_width, doc.lines,
+                            [](const hound::layout::Line& line, int content_width) -> int {
+                              return hound::render::measure_line_height(g_fonts, line, content_width);
+                            });
+}
+
 std::string welcome_html() {
   return R"HTML(
 <!doctype html>
@@ -194,7 +203,7 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
 
   const auto dom = hound::html::parse(loaded.html);
   state.document = hound::layout::build(dom);
-  hound::layout::size_boxes(state.document.root, state.window_width);
+  size_document(state.document, state.window_width);
   state.has_document = true;
   state.current_url = loaded.source_name;
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
@@ -288,7 +297,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           state.window_width = e.width;
           state.window_height = e.height;
           if (state.has_document) {
-            hound::layout::size_boxes(state.document.root, e.width);
+            size_document(state.document, e.width);
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {

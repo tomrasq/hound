@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string_view>
+#include <unordered_map>
 
 #include "css/simple_css.h"
 
@@ -101,7 +102,41 @@ static int resolve_side(const std::optional<gfx::Length>& len, int containing_wi
   return static_cast<int>(len->value);
 }
 
-void size_box(Box& box, int containing_width, int content_x, int content_y) {
+// Resolved content-box width for a block box against its containing width.
+// `width` (and % margins/padding/border via resolve_side) resolve against the
+// containing block width; `auto` shrink-to-fit uses the remaining space.
+static int resolve_content_width(const Box& box, int containing_width) {
+  const int ml = resolve_side(box.margin.left, containing_width, 0);
+  const int mr = resolve_side(box.margin.right, containing_width, 0);
+  const int pl = resolve_side(box.padding.left, containing_width, 0);
+  const int pr = resolve_side(box.padding.right, containing_width, 0);
+  const int bw = resolve_side(box.border_width, containing_width, 0);
+  if (box.width.is_auto) {
+    int w = containing_width - ml - mr - pl - pr - bw * 2;
+    if (w < 0) w = 0;
+    return w;
+  }
+  if (box.width.percent) {
+    return static_cast<int>(containing_width * box.width.value / 100.0);
+  }
+  return static_cast<int>(box.width.value);
+}
+
+// First pass: resolve content-box widths for every block box (widths depend
+// only on CSS + containing width, not on text), so text can be measured at the
+// correct width before heights are computed.
+static void compute_widths(Box& box, int containing_width) {
+  if (box.display != BoxDisplay::Block) return;
+  box.content_box.w = resolve_content_width(box, containing_width);
+  for (auto& child : box.children) {
+    if (child->display == BoxDisplay::Block) {
+      compute_widths(*child, box.content_box.w);
+    }
+  }
+}
+
+void size_box(Box& box, int containing_width, int content_x, int content_y,
+              const std::unordered_map<const Box*, int>& text_height) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
 
@@ -115,17 +150,7 @@ void size_box(Box& box, int containing_width, int content_x, int content_y) {
   const int pl = resolve_side(box.padding.left, containing_width, 0);
   const int bw = resolve_side(box.border_width, containing_width, 0);
 
-  int content_w;
-  // `width` (and % margins/padding/border via resolve_side) resolve against the
-  // containing block width; `auto` shrink-to-fit uses the remaining space.
-  if (box.width.is_auto) {
-    content_w = containing_width - ml - mr - pl - pr - bw * 2;
-    if (content_w < 0) content_w = 0;
-  } else if (box.width.percent) {
-    content_w = static_cast<int>(containing_width * box.width.value / 100.0);
-  } else {
-    content_w = static_cast<int>(box.width.value);
-  }
+  const int content_w = resolve_content_width(box, containing_width);
 
   box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
   box.padding_box = gfx::Rect{content_x - pl, content_y - pt,
@@ -146,22 +171,32 @@ void size_box(Box& box, int containing_width, int content_x, int content_y) {
     if (child->display == BoxDisplay::None || child->display == BoxDisplay::Inline) continue;
     const int child_mt = resolve_side(child->margin.top, content_w, 0);
     const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
-    size_box(*child, content_w, content_x, cursor_y + gap);
+    size_box(*child, content_w, content_x, cursor_y + gap, text_height);
     prev_margin_bottom = resolve_side(child->margin.bottom, content_w, 0);
     cursor_y = child->content_box.y + child->content_box.h;
     first = false;
   }
 
+  // Height of text directly owned by this box (its own lines), measured at the
+  // resolved content width. Children contribute via their own recursion.
+  int text_h = 0;
+  if (auto it = text_height.find(&box); it != text_height.end()) {
+    text_h = it->second;
+  }
+
   int content_h = 0;
+  const int natural_h = (cursor_y - content_y) + text_h;
   if (!box.height.is_auto) {
     if (box.height.percent) {
-      // Percent height needs the parent's height; deferred for now.
-      content_h = 0;
+      // A percentage height resolves against the containing block's height;
+      // when that is auto (the common case) CSS treats the percentage as auto.
+      // Fall back to natural content height so boxes don't collapse to 0.
+      content_h = natural_h;
     } else {
       content_h = static_cast<int>(box.height.value);
     }
   } else {
-    content_h = cursor_y - content_y;
+    content_h = natural_h;
   }
 
   box.content_box.h = content_h;
@@ -253,20 +288,22 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   const bool hr = node.name == "hr";
   const bool br = node.name == "br";
 
+  // Pending text accumulated in the parent context belongs to the parent box
+  // (saved_box), not the element we are about to descend into.
   if (block) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
                state.style.text_decoration_underline, state.style.background_color,
-               state.current_box);
+               saved_box);
   }
 
   if (hr) {
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
                state.style.text_decoration_underline, state.style.background_color,
-               state.current_box);
+               saved_box);
     layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt,
-                                std::nullopt, false, std::nullopt, state.current_box});
+                                std::nullopt, false, std::nullopt, saved_box});
     state.current_box = saved_box;
     return;
   }
@@ -274,7 +311,7 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
                state.style.color, state.style.font_size_px, state.style.font_weight,
                state.style.text_decoration_underline, state.style.background_color,
-               state.current_box);
+               saved_box);
     state.current_box = saved_box;
     return;
   }
@@ -350,8 +387,23 @@ DocumentLayout build(const dom::Node& document) {
   return layout;
 }
 
-void size_boxes(Box& root, int containing_width) {
-  size_box(root, containing_width, 0, 0);
+void size_boxes(Box& root, int containing_width, const std::vector<Line>& lines,
+                const TextMeasurer& measure) {
+  // Pass 1: resolve content widths (text-independent).
+  compute_widths(root, containing_width);
+
+  // Pass 2: measure each box's own text lines at its resolved content width.
+  std::unordered_map<const Box*, int> text_height;
+  if (measure) {
+    for (const auto& line : lines) {
+      if (!line.box) continue;
+      int& acc = text_height[line.box];
+      acc += measure(line, line.box->content_box.w);
+    }
+  }
+
+  // Pass 3: position and size, adding measured text height to block heights.
+  size_box(root, containing_width, 0, 0, text_height);
 }
 
 } // namespace hound::layout

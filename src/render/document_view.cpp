@@ -291,6 +291,13 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
 
 } // namespace
 
+int measure_line_height(const FontContext& fonts, const layout::Line& line, int content_width) {
+  if (content_width <= 0) return 0;
+  Style style = style_for(line.kind);
+  apply_line_style(style, line);
+  return measure_wrapped_height(fonts, line.text, content_width, style);
+}
+
 int document_height(const layout::DocumentLayout& doc, int content_width,
                     const FontContext& fonts) {
   // Use the box tree's total height when available (includes margins/padding/borders).

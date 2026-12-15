@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -69,7 +70,15 @@ struct Box {
   Box* parent = nullptr;
 };
 
-void size_boxes(Box& root, int containing_width);
+// Measures the wrapped pixel height of a line at a given content width.
+// Provided by the caller (render layer) so layout stays font/render agnostic.
+using TextMeasurer = std::function<int(const Line& line, int content_width)>;
+
+// Sizes the box tree: resolves widths, measures each box's text via `measure`
+// at that width, then stacks block children and text to compute heights.
+void size_boxes(Box& root, int containing_width,
+                const std::vector<Line>& lines,
+                const TextMeasurer& measure);
 
 struct DocumentLayout {
   std::string title;
