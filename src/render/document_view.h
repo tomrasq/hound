@@ -14,16 +14,13 @@ namespace hound::render {
 // content area, and subtracted from the width passed to box layout.
 inline constexpr int kContentPadding = 24;
 
-// Collection of loaded fonts keyed by generic family name.
+// Collection of loaded fonts keyed by generic family name. Fonts are cached
+// by (family, pixel_size) in Font::load_family, so for_family is cheap to call
+// repeatedly.
 struct FontContext {
-  const text::Font* sans = nullptr;
-  const text::Font* serif = nullptr;
-  const text::Font* mono = nullptr;
-
-  const text::Font* for_family(const std::string& family) const {
-    if (family == "serif" && serif) return serif;
-    if ((family == "monospace" || family == "mono") && mono) return mono;
-    return sans;
+  const text::Font* for_family(const std::string& family, int pixel_size = 16) const {
+    auto font = text::Font::load_family(family, pixel_size);
+    return font ? font.get() : nullptr;
   }
 };
 

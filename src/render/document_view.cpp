@@ -21,6 +21,7 @@ struct Style {
   css::TextAlign text_align = css::TextAlign::Left;
   std::optional<gfx::Length> line_height;
   std::string font_family;
+  std::optional<int> font_size_px;  // CSS font-size in pixels, for FreeType sizing
 };
 
 // Build a paint Style from an inline box's resolved style. Links always render
@@ -40,10 +41,9 @@ Style style_for_box(const layout::Box& b) {
   s.text_align = b.style.text_align;
   s.line_height = b.style.line_height;
   s.font_family = b.style.font_family;
+  s.font_size_px = b.style.font_size_px;  // pixel size for FreeType measurement
   if (b.style.font_size_px) {
-    if (*b.style.font_size_px <= 10) s.scale = 1;
-    else if (*b.style.font_size_px <= 18) s.scale = 2;
-    else s.scale = 3;
+    s.scale = std::max(1, *b.style.font_size_px / 8);  // bitmap fallback scale
   }
   return s;
 }
@@ -81,7 +81,8 @@ void draw_text_any(platform::SdlPlatform& platform,
 }
 
 int text_width_any(const FontContext& fonts, std::string_view text, const Style& style) {
-  const text::Font* font = fonts.for_family(style.font_family);
+  const text::Font* font =
+      fonts.for_family(style.font_family, style.font_size_px.value_or(16));
   if (font) {
     return font->measure(text);
   }
@@ -89,10 +90,12 @@ int text_width_any(const FontContext& fonts, std::string_view text, const Style&
 }
 
 int line_height_any(const FontContext& fonts, const Style& style) {
-  const text::Font* font = fonts.for_family(style.font_family);
+  const text::Font* font =
+      fonts.for_family(style.font_family, style.font_size_px.value_or(16));
+  // Custom line-height overrides font metrics.
   if (style.line_height) {
     const auto& len = *style.line_height;
-    const int font_px = font ? font->pixel_size() : 16;
+    const int font_px = font ? font->pixel_size() : style.font_size_px.value_or(16);
     if (len.unitless) {
       return static_cast<int>(font_px * len.value) + style.line_gap;
     }

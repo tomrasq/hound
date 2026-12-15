@@ -27,9 +27,8 @@
 namespace hound::browser {
 namespace {
 
-const hound::text::Font* g_font = nullptr;
-const hound::text::Font* g_ui_font = nullptr;
 hound::render::FontContext g_fonts;
+std::shared_ptr<const hound::text::Font> g_ui_font;
 
 // Sizes the document's box tree, measuring inline text with the same font
 // pipeline used for painting so box geometry and paint stay consistent.
@@ -305,13 +304,13 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {
-          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
           const bool in_url = gfx::contains(layout.url_box, e.x, e.y);
           state.url_bar.focused = in_url;
           state.url_dragging = false;
           if (in_url) {
             const int rel_x = e.x - layout.text_x;
-            const int adv = ui::url_char_advance(g_ui_font);
+            const int adv = ui::url_char_advance(g_ui_font.get());
             const int index = adv > 0 ? rel_x / adv : 0;
             const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
             const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
@@ -354,9 +353,9 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseMotion>) {
           if (state.url_dragging && e.left_down && state.url_bar.focused) {
-            const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+            const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
             const int rel_x = e.x - layout.text_x;
-            const int adv = ui::url_char_advance(g_ui_font);
+            const int adv = ui::url_char_advance(g_ui_font.get());
             const int index = adv > 0 ? rel_x / adv : 0;
             const std::size_t clamped = static_cast<std::size_t>(std::max(0, index));
             const std::size_t base = std::min(state.url_scroll, state.url_bar.text.size());
@@ -366,7 +365,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseWheel>) {
-          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+          const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
           if (gfx::contains(layout.content_area, e.mouse_x, e.mouse_y)) {
             // Direct scroll with speed-based acceleration (no inertia/ease after stop).
             // Small deltas stay pixel-smooth; faster finger movement scrolls farther.
@@ -422,7 +421,7 @@ void render_chrome_status(platform::SdlPlatform& platform, const gfx::Rect& area
 }
 
 void render(platform::SdlPlatform& platform, const AppState& state) {
-  const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
+  const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
   platform.clear(gfx::rgb(250, 250, 248));
 
   auto draw_rect = [&](const gfx::Rect& rect, gfx::Color color) { platform.fill_rect(rect, color); };
@@ -432,7 +431,7 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
 
   ui::draw_top_bar(layout, state.url_bar, state.url_scroll,
                    !state.history_back.empty(), !state.history_forward.empty(),
-                   g_ui_font, draw_rect, draw_text);
+                   g_ui_font.get(), draw_rect, draw_text);
 
   platform.set_clip(layout.content_area);
   if (state.has_document) {
@@ -460,23 +459,12 @@ int run() {
     return 1;
   }
 
-  auto font = hound::text::Font::load_default(16);
-  if (font) {
-    g_font = &*font;
-    g_fonts.sans = &*font;
-  } else {
+  // Fonts are loaded on demand by g_fonts.for_family() and cached by
+  // (family, pixel_size). Load UI font at a fixed size up front so the URL
+  // bar has something immediate; page text loads per-size as needed.
+  g_ui_font = hound::text::Font::load_family("monospace", 13);
+  if (!g_ui_font) {
     std::cerr << "hound: warning: could not load system font, using bitmap fallback\n";
-  }
-
-  auto ui_font = hound::text::Font::load_family("monospace", 13);
-  if (ui_font) {
-    g_ui_font = &*ui_font;
-    g_fonts.mono = &*ui_font;
-  }
-
-  auto serif_font = hound::text::Font::load_family("serif", 16);
-  if (serif_font) {
-    g_fonts.serif = &*serif_font;
   }
 
   AppState state;
@@ -515,8 +503,8 @@ int run() {
       state = apply_event(std::move(state), *event, *platform);
     }
 
-    const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font);
-    const int url_adv = ui::url_char_advance(g_ui_font);
+    const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
+    const int url_adv = ui::url_char_advance(g_ui_font.get());
     const int visible_chars =
         std::max(1, (layout.url_box.w - (ui::kUrlBoxInsetX * 2)) / std::max(1, url_adv));
     state.url_scroll =

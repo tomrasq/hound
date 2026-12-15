@@ -73,7 +73,7 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& i) {
     const std::uint32_t cp = ((uc & 0x07) << 18) |
                              ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
                              ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) |
-                             (static_cast<unsigned char>(text[i + 3]) & 0x3F);
+                             ((static_cast<unsigned char>(text[i + 3]) & 0x3F));
     i += 4;
     return cp;
   }
@@ -82,6 +82,8 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& i) {
 }
 
 } // namespace
+
+std::unordered_map<std::string, std::shared_ptr<Font>> Font::cache_;
 
 struct Font::Impl {
   FT_Library ft = nullptr;
@@ -123,7 +125,11 @@ struct Font::Impl {
   }
 };
 
-Font::Font() : impl_(std::make_unique<Impl>()) {}
+Font::Font() : impl_(std::make_shared<Impl>()) {
+  if (FT_Init_FreeType(&impl_->ft) != 0) {
+    impl_->ft = nullptr;
+  }
+}
 
 Font::~Font() {
   if (!impl_) return;
@@ -138,25 +144,29 @@ Font::~Font() {
 Font::Font(Font&&) noexcept = default;
 Font& Font::operator=(Font&&) noexcept = default;
 
-std::optional<Font> Font::load_family(const std::string& family, int pixel_size) {
-  Font font;
-  if (FT_Init_FreeType(&font.impl_->ft) != 0) {
-    return std::nullopt;
+std::shared_ptr<Font> Font::load_family(const std::string& family, int pixel_size) {
+  std::string key = family + ":" + std::to_string(pixel_size);
+  auto it = cache_.find(key);
+  if (it != cache_.end()) {
+    return it->second;
+  }
+
+  auto font = std::make_shared<Font>();
+  if (!font->impl_->ft) {
+    return nullptr;
   }
   const std::string path = find_font_path(family);
   if (path.empty()) {
-    return std::nullopt;
+    return nullptr;
   }
-  if (FT_New_Face(font.impl_->ft, path.c_str(), 0, &font.impl_->face) != 0) {
-    return std::nullopt;
+  if (FT_New_Face(font->impl_->ft, path.c_str(), 0, &font->impl_->face) != 0) {
+    return nullptr;
   }
-  font.impl_->pixel_size = pixel_size;
-  FT_Set_Pixel_Sizes(font.impl_->face, 0, static_cast<FT_UInt>(pixel_size));
-  return font;
-}
+  font->impl_->pixel_size = pixel_size;
+  FT_Set_Pixel_Sizes(font->impl_->face, 0, static_cast<FT_UInt>(pixel_size));
 
-std::optional<Font> Font::load_default(int pixel_size) {
-  return load_family("sans-serif", pixel_size);
+  cache_.emplace(key, font);
+  return font;
 }
 
 int Font::measure(std::string_view text) const {

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include "gfx/primitives.h"
 
@@ -12,8 +13,13 @@ namespace hound::text {
 
 class Font {
 public:
-  static std::optional<Font> load_default(int pixel_size);
-  static std::optional<Font> load_family(const std::string& family, int pixel_size);
+  // Load (cached) a font face at the given pixel size. Same family+size
+  // returns the same shared instance; faces are cheap to measure/draw after
+  // the first load.
+  static std::shared_ptr<Font> load_family(const std::string& family, int pixel_size);
+  static std::shared_ptr<Font> load_default(int pixel_size) {
+    return load_family("sans-serif", pixel_size);
+  }
   ~Font();
   Font(Font&&) noexcept;
   Font& operator=(Font&&) noexcept;
@@ -35,10 +41,13 @@ public:
         text, x, y, color);
   }
 
-private:
+public:
   Font();
+private:
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
+
+  static std::unordered_map<std::string, std::shared_ptr<Font>> cache_;
 
   using GlyphDrawFn = void (*)(void*, int, int, int, int, std::uint8_t, gfx::Color);
   void draw_impl_raw(GlyphDrawFn fn, void* ctx, std::string_view text, int x, int y,
