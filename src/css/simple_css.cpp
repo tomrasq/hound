@@ -61,10 +61,13 @@ void parse_simple_selector(std::string_view part, SimpleSelector& out) {
       const std::size_t start = i;
       while (i < part.size() && is_selector_name_char(part[i])) ++i;
       out.class_ = lower(part.substr(start, i - start));
-    } else {
+    } else if (is_selector_name_char(c)) {
       const std::size_t start = i;
       while (i < part.size() && is_selector_name_char(part[i])) ++i;
       out.tag = lower(part.substr(start, i - start));
+    } else {
+      // Combinator or unsupported char (>, +, ~, *, [, etc.) — consume and skip.
+      ++i;
     }
   }
 }
@@ -230,9 +233,10 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     out.text_decoration_underline = (v == "underline");
   } else if (decl.property == "background-color") {
     if (auto c = parse_color(decl.value)) out.background_color = *c;
-  } else if (decl.property == "display" && decl.value == "none") {
-    out.display_none = true;
   }
+  // display: none is parsed but not honored from author stylesheets yet:
+  // many sites hide content behind JS with display:none on wrappers, and
+  // hound has no JS engine, so honoring it would blank modern pages.
 }
 
 ComputedStyle compute_style(const dom::Node& node,
