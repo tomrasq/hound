@@ -31,13 +31,17 @@ const hound::text::Font* g_font = nullptr;
 const hound::text::Font* g_ui_font = nullptr;
 hound::render::FontContext g_fonts;
 
-// Sizes the document's box tree, measuring text heights with the same font
+// Sizes the document's box tree, measuring inline text with the same font
 // pipeline used for painting so box geometry and paint stay consistent.
 void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
-  hound::layout::size_boxes(doc.root, containing_width, doc.lines,
-                            [](const hound::layout::Line& line, int content_width) -> int {
-                              return hound::render::measure_line_height(g_fonts, line, content_width);
-                            });
+  hound::layout::InlineMetrics metrics;
+  metrics.width = [](const hound::layout::Box& box, std::string_view text) -> int {
+    return hound::render::measure_inline_width(g_fonts, box, text);
+  };
+  metrics.line_height = [](const hound::layout::Box& box) -> int {
+    return hound::render::measure_inline_line_height(g_fonts, box);
+  };
+  hound::layout::size_boxes(doc.root, containing_width, metrics);
 }
 
 std::string welcome_html() {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "gfx/primitives.h"
 #include "layout/document_layout.h"
@@ -26,10 +27,12 @@ struct FontContext {
   }
 };
 
-// Wrapped pixel height of a single line at a given content width, measured
-// exactly as paint does (same style/font resolution). Used by layout to size
-// box heights from text content.
-int measure_line_height(const FontContext& fonts, const layout::Line& line, int content_width);
+// Inline measurement callbacks for layout, using the same style/font
+// resolution as paint. `width` measures text with `box`'s font; `line_height`
+// returns the line height for `box`'s font (honoring its CSS line-height).
+int measure_inline_width(const FontContext& fonts, const layout::Box& box,
+                         std::string_view text);
+int measure_inline_line_height(const FontContext& fonts, const layout::Box& box);
 
 int document_height(const layout::DocumentLayout& doc, int content_width,
                     const FontContext& fonts = {});

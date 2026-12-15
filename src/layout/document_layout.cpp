@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cctype>
 #include <string_view>
-#include <unordered_map>
 
 #include "css/simple_css.h"
 
@@ -15,12 +14,7 @@ bool is_block(const std::string& name) {
          name == "article" || name == "header" || name == "footer" || name == "nav" ||
          name == "div" || name == "p" || name == "pre" || name == "ul" || name == "ol" ||
          name == "li" || name == "h1" || name == "h2" || name == "h3" || name == "h4" ||
-         name == "h5" || name == "h6" || name == "hr" || name == "br" || name == "title";
-}
-
-bool is_heading(const std::string& name) {
-  return name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" ||
-         name == "h6";
+         name == "h5" || name == "h6" || name == "hr" || name == "title";
 }
 
 bool is_hidden(const std::string& name) {
@@ -73,22 +67,6 @@ std::string collapse_whitespace(std::string_view input) {
   return out;
 }
 
-void flush_text(DocumentLayout& layout, std::string& buffer, LineKind kind, int indent,
-                 const std::string& href = {}, std::optional<gfx::Color> color = std::nullopt,
-                 std::optional<int> font_size_px = std::nullopt,
-                 std::optional<int> font_weight = std::nullopt,
-                 bool text_decoration_underline = false,
-                 std::optional<gfx::Color> background_color = std::nullopt,
-                 Box* box = nullptr) {
-  const std::string collapsed = collapse_whitespace(buffer);
-  buffer.clear();
-  if (collapsed.empty()) {
-    return;
-  }
-  layout.lines.push_back(Line{kind, collapsed, indent, href, color, font_size_px,
-                              font_weight, text_decoration_underline, background_color, box});
-}
-
 void collect_title(const dom::Node& node, std::string& title, bool in_title) {
   if (node.type == dom::NodeType::Text && in_title) {
     title += node.text;
@@ -127,8 +105,6 @@ static int resolve_side(const std::optional<gfx::Length>& len, int containing_wi
 }
 
 // Resolved content-box width for a block box against its containing width.
-// `width` (and % margins/padding/border via resolve_side) resolve against the
-// containing block width; `auto` shrink-to-fit uses the remaining space.
 static int resolve_content_width(const Box& box, int containing_width) {
   const int ml = resolve_side(box.margin.left, containing_width, 0);
   const int mr = resolve_side(box.margin.right, containing_width, 0);
@@ -147,8 +123,7 @@ static int resolve_content_width(const Box& box, int containing_width) {
 }
 
 // First pass: resolve content-box widths for every block box (widths depend
-// only on CSS + containing width, not on text), so text can be measured at the
-// correct width before heights are computed.
+// only on CSS + containing width, not on text).
 static void compute_widths(Box& box, int containing_width) {
   if (box.display != BoxDisplay::Block) return;
   box.content_box.w = resolve_content_width(box, containing_width);
@@ -159,8 +134,25 @@ static void compute_widths(Box& box, int containing_width) {
   }
 }
 
+// Recursively collect the inline flow segments (text runs and <br> breaks)
+// owned by an inline-level subtree, in document order.
+void collect_inline_segments(const Box& inline_box, std::vector<FlowSegment>& out) {
+  if (inline_box.tag == "br") {
+    out.push_back(FlowSegment{&inline_box, {}, true});
+    return;
+  }
+  if (!inline_box.text.empty()) {
+    out.push_back(FlowSegment{&inline_box, inline_box.text, false});
+  }
+  for (const auto& child : inline_box.children) {
+    if (child->display == BoxDisplay::Inline) {
+      collect_inline_segments(*child, out);
+    }
+  }
+}
+
 void size_box(Box& box, int containing_width, int content_x, int content_y,
-              const std::unordered_map<const Box*, int>& text_height) {
+              const InlineMetrics& metrics) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
 
@@ -177,50 +169,60 @@ void size_box(Box& box, int containing_width, int content_x, int content_y,
   const int content_w = resolve_content_width(box, containing_width);
 
   box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
-  box.padding_box = gfx::Rect{content_x - pl, content_y - pt,
-                              content_w + pl + pr, 0};
+  box.padding_box = gfx::Rect{content_x - pl, content_y - pt, content_w + pl + pr, 0};
   box.border_box = gfx::Rect{content_x - pl - bw, content_y - pt - bw,
                              content_w + pl + pr + bw * 2, 0};
   box.margin_box = gfx::Rect{content_x - pl - bw - ml, content_y - pt - bw - mt,
                              content_w + pl + pr + bw * 2 + ml + mr, 0};
 
-  // Lay out block children in the content area, collapsing adjacent vertical
-  // margins: the gap between two siblings is the larger of the upper child's
-  // bottom margin and the lower child's top margin (not the sum).
-  // Inline children are skipped here; they are positioned during inline layout.
+  // Walk children in order. Consecutive inline-level children accumulate into a
+  // group that is flowed into line boxes; block-level children are sized
+  // recursively and stacked, collapsing adjacent vertical margins.
+  box.line_boxes.clear();
   int cursor_y = content_y;
   int prev_margin_bottom = 0;
   bool first = true;
+  std::vector<FlowSegment> group;
+
+  auto flush_group = [&]() {
+    if (group.empty()) return;
+    auto lbs = flow_inline(box, group, metrics);
+    const int base = cursor_y - content_y;
+    int group_h = 0;
+    if (!lbs.empty()) {
+      group_h = lbs.back().y + lbs.back().height - base;
+    }
+    for (auto& lb : lbs) {
+      lb.y += base;
+      box.line_boxes.push_back(std::move(lb));
+    }
+    cursor_y += group_h;
+    group.clear();
+  };
+
   for (auto& child : box.children) {
-    if (child->display == BoxDisplay::None || child->display == BoxDisplay::Inline) continue;
+    if (child->display == BoxDisplay::None) continue;
+    if (child->display == BoxDisplay::Inline) {
+      collect_inline_segments(*child, group);
+      continue;
+    }
+    // Block-level child: flush any pending inline group first.
+    flush_group();
     const int child_mt = resolve_side(child->margin.top, content_w, 0);
     const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
-    size_box(*child, content_w, content_x, cursor_y + gap, text_height);
+    size_box(*child, content_w, content_x, cursor_y + gap, metrics);
     prev_margin_bottom = resolve_side(child->margin.bottom, content_w, 0);
     cursor_y = child->content_box.y + child->content_box.h;
     first = false;
   }
+  flush_group();
 
-  // Height of text directly owned by this box (its own lines), measured at the
-  // resolved content width. Children contribute via their own recursion.
-  int text_h = 0;
-  if (auto it = text_height.find(&box); it != text_height.end()) {
-    text_h = it->second;
-  }
-
-  int content_h = 0;
-  const int natural_h = (cursor_y - content_y) + text_h;
+  int content_h = cursor_y - content_y;
   if (!box.height.is_auto) {
-    if (box.height.percent) {
-      // A percentage height resolves against the containing block's height;
-      // when that is auto (the common case) CSS treats the percentage as auto.
-      // Fall back to natural content height so boxes don't collapse to 0.
-      content_h = natural_h;
-    } else {
+    if (!box.height.percent) {
       content_h = static_cast<int>(box.height.value);
     }
-  } else {
-    content_h = natural_h;
+    // percent height against an auto containing block stays natural (deferred).
   }
 
   box.content_box.h = content_h;
@@ -230,54 +232,55 @@ void size_box(Box& box, int containing_width, int content_x, int content_y,
 }
 
 struct WalkState {
-  LineKind current_kind = LineKind::Text;
-  int indent = 0;
-  std::string text_buffer;
-  std::string href;
-  css::ComputedStyle style;
+  css::ComputedStyle style;  // current style context (inherited/applied)
+  std::string href;          // enclosing link href, stamped onto text boxes
   Box* current_box = nullptr;
 };
-
-void emit_spacer(DocumentLayout& layout) {
-  if (layout.lines.empty()) {
-    return;
-  }
-  if (layout.lines.back().kind == LineKind::Spacer) {
-    return;
-  }
-  layout.lines.push_back(Line{LineKind::Spacer, {}, 0, {}, std::nullopt, std::nullopt,
-                              std::nullopt, false, std::nullopt, nullptr});
-}
 
 void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
           const std::vector<css::Rule>& rules) {
   if (node.type == dom::NodeType::Text) {
-    state.text_buffer += node.text;
+    // Text becomes an anonymous inline box carrying the current style + href.
+    auto tb = std::make_shared<Box>();
+    tb->display = BoxDisplay::Inline;
+    tb->text = node.text;
+    tb->href = state.href;
+    tb->color = state.style.color;
+    tb->font_size_px = state.style.font_size_px;
+    tb->font_weight = state.style.font_weight;
+    tb->text_decoration_underline = state.style.text_decoration_underline;
+    tb->background_color = state.style.background_color;
+    tb->font_family = state.style.font_family;
+    tb->line_height = state.style.line_height;
+    tb->parent = state.current_box;
+    if (state.current_box) {
+      state.current_box->children.push_back(tb);
+    }
     return;
   }
   if (node.type != dom::NodeType::Element && node.type != dom::NodeType::Document) {
     return;
   }
   if (node.type == dom::NodeType::Element && is_hidden(node.name)) {
-    // But still collect style rules? no, hidden.
     return;
   }
 
   const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
                                           ? css::compute_style(node, rules, &state.style)
                                           : css::ComputedStyle{};
-
-  // Resolve the effective display: CSS `display` when specified, else tag default.
   const BoxDisplay box_display = (node.type == dom::NodeType::Element)
                                      ? resolve_display(computed, node.name)
                                      : BoxDisplay::Block;
 
-  // Build a box for this element, linked into the box tree.
+  WalkState local = state;
+  local.style = computed;
+
   std::shared_ptr<Box> box;
   Box* saved_box = state.current_box;
   if (node.type == dom::NodeType::Element) {
     box = std::make_shared<Box>();
     box->display = box_display;
+    box->tag = node.name;
     box->color = computed.color;
     box->font_size_px = computed.font_size_px;
     box->font_weight = computed.font_weight;
@@ -297,90 +300,39 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
       box->text_decoration_underline = true;
       if (const auto* href = dom::find_attr(node, "href")) {
         box->href = *href;
+        local.href = *href;  // text inside this link carries the href
       }
+    }
+    if (node.name == "hr") {
+      // Default spacing so the rule isn't flush against neighbors.
+      box->margin.top = gfx::Length{8.0, false, false};
+      box->margin.bottom = gfx::Length{8.0, false, false};
+    }
+    if (node.name == "li") {
+      // Simple list marker + indent (Phase 2 approximation of ::marker).
+      box->margin.left = gfx::Length{40.0, false, false};
+      auto marker = std::make_shared<Box>();
+      marker->display = BoxDisplay::Inline;
+      marker->text = "- ";
+      marker->color = computed.color;
+      marker->font_size_px = computed.font_size_px;
+      marker->font_weight = computed.font_weight;
+      marker->font_family = computed.font_family;
+      marker->line_height = computed.line_height;
+      marker->parent = box.get();
+      box->children.push_back(marker);
     }
     if (state.current_box) {
       state.current_box->children.push_back(box);
     }
     state.current_box = box.get();
   }
-
-  const bool block = (node.type == dom::NodeType::Element) && (box_display == BoxDisplay::Block);
-  const bool heading = (node.type == dom::NodeType::Element) && is_heading(node.name);
-  const bool list_item = node.name == "li";
-  const bool link = node.name == "a";
-  const bool hr = node.name == "hr";
-  const bool br = node.name == "br";
-
-  // Pending text accumulated in the parent context belongs to the parent box
-  // (saved_box), not the element we are about to descend into.
-  if (block) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color,
-               saved_box);
-  }
-
-  if (hr) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color,
-               saved_box);
-    layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt,
-                                std::nullopt, false, std::nullopt, saved_box});
-    state.current_box = saved_box;
-    return;
-  }
-  if (br) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-               state.style.color, state.style.font_size_px, state.style.font_weight,
-               state.style.text_decoration_underline, state.style.background_color,
-               saved_box);
-    state.current_box = saved_box;
-    return;
-  }
-
-  WalkState local = state;
+  // Children must nest inside this element's box (state.current_box), not the
+  // parent's — `local` was copied before the box was created.
   local.current_box = state.current_box;
-  local.style = computed;
-  if (heading) {
-    local.current_kind = LineKind::Heading;
-  } else if (link) {
-    local.current_kind = LineKind::Link;
-    local.style.text_decoration_underline = true;
-    if (const auto* href = dom::find_attr(node, "href")) {
-      local.href = *href;
-    }
-  }
-  if (list_item) {
-    local.indent = state.indent + 1;
-  }
-
-  if (list_item) {
-    // Prefix marker.
-    local.text_buffer += "- ";
-  }
 
   for (const auto& child : node.children) {
     walk(*child, layout, local, rules);
-  }
-
-  if (block) {
-    flush_text(layout, local.text_buffer, local.current_kind, local.indent, local.href,
-               local.style.color, local.style.font_size_px, local.style.font_weight,
-               local.style.text_decoration_underline, local.style.background_color,
-               local.current_box);
-    if (node.name == "p" || heading || node.name == "li" || node.name == "div" ||
-        node.name == "section" || node.name == "article") {
-      emit_spacer(layout);
-    }
-    // Do not leak buffered text upward from block containers.
-    state.text_buffer.clear();
-  } else {
-    state.text_buffer = std::move(local.text_buffer);
-    state.current_kind = local.current_kind;
-    state.href = local.href;
-    state.style = local.style;
   }
   state.current_box = saved_box;
 }
@@ -398,36 +350,8 @@ DocumentLayout build(const dom::Node& document) {
   WalkState state;
   state.current_box = &layout.root;
   walk(document, layout, state, rules);
-  flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
-             state.style.color, state.style.font_size_px, state.style.font_weight,
-             state.style.text_decoration_underline, state.style.background_color,
-             state.current_box);
-
-  // Trim trailing spacers.
-  while (!layout.lines.empty() && layout.lines.back().kind == LineKind::Spacer) {
-    layout.lines.pop_back();
-  }
 
   return layout;
-}
-
-void size_boxes(Box& root, int containing_width, const std::vector<Line>& lines,
-                const TextMeasurer& measure) {
-  // Pass 1: resolve content widths (text-independent).
-  compute_widths(root, containing_width);
-
-  // Pass 2: measure each box's own text lines at its resolved content width.
-  std::unordered_map<const Box*, int> text_height;
-  if (measure) {
-    for (const auto& line : lines) {
-      if (!line.box) continue;
-      int& acc = text_height[line.box];
-      acc += measure(line, line.box->content_box.w);
-    }
-  }
-
-  // Pass 3: position and size, adding measured text height to block heights.
-  size_box(root, containing_width, 0, 0, text_height);
 }
 
 namespace {
@@ -551,6 +475,11 @@ std::vector<LineBox> flow_inline(const Box& block,
     y += lb.height;
   }
   return lines;
+}
+
+void size_boxes(Box& root, int containing_width, const InlineMetrics& metrics) {
+  compute_widths(root, containing_width);
+  size_box(root, containing_width, 0, 0, metrics);
 }
 
 } // namespace hound::layout

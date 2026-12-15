@@ -13,28 +13,7 @@
 
 namespace hound::layout {
 
-enum class LineKind {
-  Text,
-  Heading,
-  Link,
-  Rule,
-  Spacer,
-};
-
 struct Box;
-
-struct Line {
-  LineKind kind = LineKind::Text;
-  std::string text;
-  int indent = 0;
-  std::string href;
-  std::optional<gfx::Color> color;
-  std::optional<int> font_size_px;
-  std::optional<int> font_weight;
-  bool text_decoration_underline = false;
-  std::optional<gfx::Color> background_color;
-  Box* box = nullptr;  // owning block box, or nullptr for top-level lines
-};
 
 enum class BoxDisplay {
   Block,
@@ -83,6 +62,7 @@ std::vector<LineBox> flow_inline(const Box& block,
 
 struct Box {
   BoxDisplay display = BoxDisplay::Block;
+  std::string tag;   // source element tag name (lowercase), empty for anonymous text boxes
   std::string text;
   std::string href;
   std::optional<gfx::Color> color;
@@ -113,19 +93,13 @@ struct Box {
   Box* parent = nullptr;
 };
 
-// Measures the wrapped pixel height of a line at a given content width.
-// Provided by the caller (render layer) so layout stays font/render agnostic.
-using TextMeasurer = std::function<int(const Line& line, int content_width)>;
-
-// Sizes the box tree: resolves widths, measures each box's text via `measure`
-// at that width, then stacks block children and text to compute heights.
-void size_boxes(Box& root, int containing_width,
-                const std::vector<Line>& lines,
-                const TextMeasurer& measure);
+// Sizes the box tree: resolves widths, flows each block box's inline content
+// into line boxes (measured via `metrics`), stacks block children, and computes
+// heights. Provided by the caller (render layer) so layout stays font-agnostic.
+void size_boxes(Box& root, int containing_width, const InlineMetrics& metrics);
 
 struct DocumentLayout {
   std::string title;
-  std::vector<Line> lines;
   Box root;
 };
 
