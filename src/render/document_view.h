@@ -9,6 +9,10 @@
 
 namespace hound::render {
 
+// Uniform inset applied to document content (text, box decorations) within the
+// content area, and subtracted from the width passed to box layout.
+inline constexpr int kContentPadding = 24;
+
 // Collection of loaded fonts keyed by generic family name.
 struct FontContext {
   const text::Font* sans = nullptr;

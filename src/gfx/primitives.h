@@ -26,11 +26,12 @@ constexpr bool contains(const Rect& rect, int px, int py) {
   return px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h;
 }
 
-// A 1D measure: px, percent, or auto.
+// A 1D measure: px, percent, auto, or a unitless multiplier (line-height only).
 struct Length {
   double value = 0.0;
   bool percent = false;
   bool is_auto = true;
+  bool unitless = false;  // value is a multiplier of font size (e.g. line-height: 1.5)
 };
 
 } // namespace hound::gfx

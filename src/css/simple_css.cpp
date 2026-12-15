@@ -259,7 +259,15 @@ std::optional<TextAlign> parse_text_align(std::string_view value) {
 std::optional<gfx::Length> parse_line_height(std::string_view value) {
   const std::string v = lower(trim(value));
   if (v == "normal") return std::nullopt;
-  return parse_length(v);
+  auto len = parse_length(v);
+  if (!len) return std::nullopt;
+  // A bare number (no px/% suffix) is a unitless multiplier of font size,
+  // e.g. `line-height: 1.5`. parse_length would otherwise treat it as px.
+  if (!len->percent && !len->is_auto && v.find("px") == std::string::npos &&
+      v.find('%') == std::string::npos) {
+    len->unitless = true;
+  }
+  return len;
 }
 
 std::string parse_font_family(std::string_view value) {

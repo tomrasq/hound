@@ -203,7 +203,7 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
 
   const auto dom = hound::html::parse(loaded.html);
   state.document = hound::layout::build(dom);
-  size_document(state.document, state.window_width);
+  size_document(state.document, state.window_width - 2 * hound::render::kContentPadding);
   state.has_document = true;
   state.current_url = loaded.source_name;
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
@@ -297,7 +297,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           state.window_width = e.width;
           state.window_height = e.height;
           if (state.has_document) {
-            size_document(state.document, e.width);
+            size_document(state.document, e.width - 2 * hound::render::kContentPadding);
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {

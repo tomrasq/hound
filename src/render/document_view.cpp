@@ -102,14 +102,22 @@ int text_width_any(const FontContext& fonts, std::string_view text, const Style&
 }
 
 int line_height_any(const FontContext& fonts, const Style& style) {
+  const text::Font* font = fonts.for_family(style.font_family);
   // Custom line-height overrides font metrics.
   if (style.line_height) {
     const auto& len = *style.line_height;
-    if (!len.is_auto && !len.percent) {
+    const int font_px = font ? font->pixel_size() : 16;
+    if (len.unitless) {
+      // Unitless value is a multiplier of font size (e.g. line-height: 1.5).
+      return static_cast<int>(font_px * len.value) + style.line_gap;
+    }
+    if (len.percent) {
+      return static_cast<int>(font_px * len.value / 100.0) + style.line_gap;
+    }
+    if (!len.is_auto) {
       return static_cast<int>(len.value) + style.line_gap;
     }
   }
-  const text::Font* font = fonts.for_family(style.font_family);
   if (font) {
     return font->line_height() + style.line_gap;
   }
@@ -213,8 +221,8 @@ void paint_box(platform::SdlPlatform& platform,
                int scroll_y) {
   if (box.display == layout::BoxDisplay::None) return;
 
-  const int ox = area.x;
-  const int oy = area.y - scroll_y;
+  const int ox = area.x + kContentPadding;
+  const int oy = area.y + kContentPadding - scroll_y;
 
   auto screen = [&](const gfx::Rect& r) {
     return gfx::Rect{ox + r.x, oy + r.y, r.w, r.h};
@@ -305,14 +313,10 @@ int document_height(const layout::DocumentLayout& doc, int content_width,
     return doc.root.margin_box.h;
   }
 
-  const int padding = 24;
+  const int padding = kContentPadding;
   const int max_width = std::max(100, content_width - padding * 2);
   int y = padding;
 
-  if (!doc.title.empty()) {
-    const Style title_style{3, gfx::rgb(20, 22, 28), 14, true};
-    y += line_height_any(fonts, title_style) + 4;
-  }
   if (doc.lines.empty()) {
     return y + 40;
   }
@@ -345,21 +349,16 @@ void paint_document(platform::SdlPlatform& platform,
   // Step 3: paint box decorations (background / border / padding) from the box tree.
   paint_box(platform, doc.root, area, scroll_y);
 
-  const int padding = 24;
+  const int padding = kContentPadding;
   const int x0 = area.x + padding;
   const int max_width = std::max(100, area.w - padding * 2);
   int y = area.y + padding - scroll_y;
   const int clip_top = area.y;
   const int clip_bottom = area.y + area.h;
 
-  if (!doc.title.empty()) {
-    const Style title_style{3, gfx::rgb(20, 22, 28), 14, true};
-    if (y + line_height_any(fonts, title_style) >= clip_top && y <= clip_bottom) {
-      draw_text_any(platform, fonts, doc.title, x0, y, title_style);
-    }
-    y += line_height_any(fonts, title_style) + 4;
-    platform.fill_rect(gfx::Rect{x0, y - 6, std::min(max_width, 600), 1}, gfx::rgb(210, 214, 220));
-  }
+  // NOTE: doc.title is document metadata (the tab/window title), not page
+  // content. It is intentionally not painted here — doing so overlapped the
+  // first block box, which also starts at the content origin.
 
   if (doc.lines.empty()) {
     draw_bitmap_text(platform, "(empty document)", x0, y, 2, gfx::rgb(110, 115, 125));
@@ -385,10 +384,10 @@ void paint_document(platform::SdlPlatform& platform,
     int line_x = x0 + line.indent * 20;
     int line_w = max_width - line.indent * 20;
     if (line.box) {
-      line_x = area.x + line.box->content_box.x;
+      line_x = area.x + padding + line.box->content_box.x;
       line_w = line.box->content_box.w;
       if (line.box != last_box) {
-        y = area.y - scroll_y + line.box->content_box.y;
+        y = area.y + padding - scroll_y + line.box->content_box.y;
       }
     }
 
