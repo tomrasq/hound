@@ -92,6 +92,54 @@ void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
   }
 }
 
+void build_box(const dom::Node& node, Box& parent, const std::vector<css::Rule>& rules) {
+  if (node.type == dom::NodeType::Text) {
+    auto child = std::make_shared<Box>();
+    child->display = BoxDisplay::Inline;
+    child->text = node.text;
+    child->parent = &parent;
+    parent.children.push_back(std::move(child));
+    return;
+  }
+  if (node.type != dom::NodeType::Element && node.type != dom::NodeType::Document) {
+    return;
+  }
+  if (node.type == dom::NodeType::Element && is_hidden(node.name)) {
+    return;
+  }
+
+  const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
+                                          ? css::compute_style(node, rules, nullptr)
+                                          : css::ComputedStyle{};
+  const bool allow_display_none = !(node.name == "body" || node.name == "html");
+  if (computed.display_none && allow_display_none) {
+    return;
+  }
+
+  auto child = std::make_shared<Box>();
+  child->display = is_block(node.name) ? BoxDisplay::Block : BoxDisplay::Inline;
+  child->color = computed.color;
+  child->font_size_px = computed.font_size_px;
+  child->font_weight = computed.font_weight;
+  child->text_decoration_underline = computed.text_decoration_underline;
+  child->background_color = computed.background_color;
+  child->parent = &parent;
+
+  if (node.name == "a") {
+    child->text_decoration_underline = true;
+    if (const auto* href = dom::find_attr(node, "href")) {
+      child->href = *href;
+    }
+  }
+
+  Box* child_ptr = child.get();
+  parent.children.push_back(std::move(child));
+
+  for (const auto& ch : node.children) {
+    build_box(*ch, *child_ptr, rules);
+  }
+}
+
 struct WalkState {
   LineKind current_kind = LineKind::Text;
   int indent = 0;
@@ -224,6 +272,10 @@ DocumentLayout build(const dom::Node& document) {
   while (!layout.lines.empty() && layout.lines.back().kind == LineKind::Spacer) {
     layout.lines.pop_back();
   }
+
+  // Step 1: build the box tree alongside the line list (lines still drive paint).
+  build_box(document, layout.root, rules);
+
   return layout;
 }
 
