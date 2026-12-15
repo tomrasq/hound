@@ -430,4 +430,127 @@ void size_boxes(Box& root, int containing_width, const std::vector<Line>& lines,
   size_box(root, containing_width, 0, 0, text_height);
 }
 
+namespace {
+
+struct FlowToken {
+  bool is_break = false;
+  bool is_space = false;
+  const Box* box = nullptr;
+  std::string text;
+};
+
+// Split segments into word / space / break tokens, collapsing whitespace runs
+// to a single space.
+std::vector<FlowToken> tokenize_inline(const std::vector<FlowSegment>& segments) {
+  std::vector<FlowToken> toks;
+  for (const auto& seg : segments) {
+    if (seg.is_break) {
+      toks.push_back(FlowToken{true, false, seg.box, {}});
+      continue;
+    }
+    std::size_t i = 0;
+    while (i < seg.text.size()) {
+      const unsigned char c = static_cast<unsigned char>(seg.text[i]);
+      if (std::isspace(c)) {
+        while (i < seg.text.size() &&
+               std::isspace(static_cast<unsigned char>(seg.text[i]))) {
+          ++i;
+        }
+        toks.push_back(FlowToken{false, true, seg.box, " "});
+      } else {
+        const std::size_t start = i;
+        while (i < seg.text.size() &&
+               !std::isspace(static_cast<unsigned char>(seg.text[i]))) {
+          ++i;
+        }
+        toks.push_back(FlowToken{false, false, seg.box, seg.text.substr(start, i - start)});
+      }
+    }
+  }
+  return toks;
+}
+
+} // namespace
+
+std::vector<LineBox> flow_inline(const Box& block,
+                                 const std::vector<FlowSegment>& segments,
+                                 const InlineMetrics& metrics) {
+  std::vector<LineBox> lines;
+  const int content_w = block.content_box.w;
+  if (content_w <= 0) return lines;
+
+  auto word_width = [&](const Box& b, std::string_view t) -> int {
+    if (metrics.width) return metrics.width(b, t);
+    return static_cast<int>(t.size()) * 8;  // fallback estimate
+  };
+  const int line_h = metrics.line_height ? metrics.line_height(block) : 20;
+
+  const auto toks = tokenize_inline(segments);
+
+  LineBox cur;
+  int cur_x = 0;
+  int pending_space = 0;  // width of a space passed but not yet committed
+
+  auto flush_line = [&]() {
+    if (!cur.runs.empty()) {
+      cur.height = line_h;
+      lines.push_back(cur);
+    }
+    cur = LineBox{};
+    cur_x = 0;
+    pending_space = 0;
+  };
+
+  for (const auto& t : toks) {
+    if (t.is_break) {
+      flush_line();
+      continue;
+    }
+    if (t.is_space) {
+      pending_space = word_width(*t.box, " ");
+      continue;
+    }
+    // Word token.
+    const int w = word_width(*t.box, t.text);
+    if (cur.runs.empty()) {
+      pending_space = 0;  // hang leading space on a fresh line
+    } else if (cur_x + pending_space + w > content_w) {
+      flush_line();  // wrap; the pending space is hung at the line end
+    } else if (pending_space > 0) {
+      cur_x += pending_space;  // commit the inter-word space
+      pending_space = 0;
+    }
+    InlineRun run;
+    run.box = t.box;
+    run.text = t.text;
+    run.x = cur_x;
+    run.width = w;
+    cur.runs.push_back(run);
+    cur_x += w;
+  }
+  flush_line();
+
+  // Horizontal alignment within each line.
+  for (auto& lb : lines) {
+    int right_edge = 0;
+    for (const auto& r : lb.runs) right_edge = std::max(right_edge, r.x + r.width);
+    int offset = 0;
+    if (block.text_align == css::TextAlign::Center) {
+      offset = (content_w - right_edge) / 2;
+    } else if (block.text_align == css::TextAlign::Right) {
+      offset = content_w - right_edge;
+    }
+    if (offset < 0) offset = 0;
+    for (auto& r : lb.runs) r.x += offset;
+  }
+
+  // Vertical stacking.
+  int y = 0;
+  for (auto& lb : lines) {
+    lb.y = y;
+    y += lb.height;
+  }
+  return lines;
+}
+
 } // namespace hound::layout
