@@ -93,8 +93,12 @@ int text_width_any(const text::Font* font, std::string_view text, const Style& s
 
 int line_height_any(const text::Font* font, const Style& style) {
   if (font) {
+    // Baseline-to-baseline spacing from the font's own metrics (ascent +
+    // descent + leading), plus an optional inter-line gap. No fixed
+    // multiplier is applied to outline-font text.
     return font->line_height() + style.line_gap;
   }
+  // Bitmap fallback: fixed glyph cell scaled by the requested size.
   return text::glyph_height * style.scale + style.line_gap;
 }
 
