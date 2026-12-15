@@ -56,14 +56,22 @@ if(_hound_crypto)
   list(APPEND _hound_curl_libs ${_hound_crypto})
 endif()
 
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+  pkg_check_modules(FREETYPE QUIET freetype2)
+  pkg_check_modules(FONTCONFIG QUIET fontconfig)
+endif()
+
 add_executable(hound
   main.cpp
   browser/app.cpp
+  css/simple_css.cpp
   html/parser.cpp
   layout/document_layout.cpp
   net/fetch.cpp
   platform/sdl_platform.cpp
   render/document_view.cpp
+  text/font.cpp
   url/url.cpp
 )
 
@@ -93,3 +101,13 @@ if(_hound_sdl_target STREQUAL "")
 endif()
 
 target_link_libraries(hound PRIVATE ${_hound_sdl_target} ${_hound_curl_libs})
+if(FREETYPE_FOUND)
+  target_include_directories(hound PRIVATE ${FREETYPE_INCLUDE_DIRS})
+  target_link_libraries(hound PRIVATE ${FREETYPE_LINK_LIBRARIES})
+endif()
+if(FONTCONFIG_FOUND)
+  target_include_directories(hound PRIVATE ${FONTCONFIG_INCLUDE_DIRS})
+  target_link_libraries(hound PRIVATE ${FONTCONFIG_LINK_LIBRARIES})
+endif()
+# Transitive deps for freetype/fontconfig shared libs on this system.
+target_link_libraries(hound PRIVATE png16 expat z m)

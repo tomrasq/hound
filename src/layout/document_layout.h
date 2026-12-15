@@ -1,9 +1,11 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "dom/node.h"
+#include "gfx/primitives.h"
 
 namespace hound::layout {
 
@@ -19,6 +21,9 @@ struct Line {
   LineKind kind = LineKind::Text;
   std::string text;
   int indent = 0;
+  std::string href;
+  std::optional<gfx::Color> color;
+  std::optional<int> font_size_px;
 };
 
 struct DocumentLayout {

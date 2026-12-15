@@ -3,6 +3,8 @@
 #include <cctype>
 #include <string_view>
 
+#include "css/simple_css.h"
+
 namespace hound::layout {
 namespace {
 
@@ -45,13 +47,15 @@ std::string collapse_whitespace(std::string_view input) {
   return out;
 }
 
-void flush_text(DocumentLayout& layout, std::string& buffer, LineKind kind, int indent) {
+void flush_text(DocumentLayout& layout, std::string& buffer, LineKind kind, int indent,
+                 const std::string& href = {}, std::optional<gfx::Color> color = std::nullopt,
+                 std::optional<int> font_size_px = std::nullopt) {
   const std::string collapsed = collapse_whitespace(buffer);
   buffer.clear();
   if (collapsed.empty()) {
     return;
   }
-  layout.lines.push_back(Line{kind, collapsed, indent});
+  layout.lines.push_back(Line{kind, collapsed, indent, href, color, font_size_px});
 }
 
 void collect_title(const dom::Node& node, std::string& title, bool in_title) {
@@ -68,10 +72,56 @@ void collect_title(const dom::Node& node, std::string& title, bool in_title) {
   }
 }
 
+void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
+  if (node.type == dom::NodeType::Element && node.name == "style") {
+    std::string css_text;
+    for (const auto& child : node.children) {
+      if (child->type == dom::NodeType::Text) {
+        css_text += child->text;
+      }
+    }
+    auto parsed = css::parse_stylesheet(css_text);
+    rules.insert(rules.end(), parsed.begin(), parsed.end());
+  }
+  for (const auto& child : node.children) {
+    collect_style_rules(*child, rules);
+  }
+}
+
+css::ComputedStyle compute_style(const dom::Node& node, const std::vector<css::Rule>& rules) {
+  css::ComputedStyle style;
+  if (node.type != dom::NodeType::Element) {
+    return style;
+  }
+
+  for (const auto& rule : rules) {
+    if (rule.selector == node.name) {
+      for (const auto& decl : rule.declarations) {
+        if (decl.property == "color") style.color = css::parse_color(decl.value);
+        if (decl.property == "font-size") style.font_size_px = css::parse_px(decl.value);
+        if (decl.property == "display" && decl.value == "none") style.display_none = true;
+      }
+    }
+  }
+
+  if (const auto* inline_style = dom::find_attr(node, "style")) {
+    for (const auto& decl : css::parse_declarations(*inline_style)) {
+      if (decl.property == "color") style.color = css::parse_color(decl.value);
+      if (decl.property == "font-size") style.font_size_px = css::parse_px(decl.value);
+      if (decl.property == "display" && decl.value == "none") style.display_none = true;
+    }
+  }
+
+  return style;
+}
+
 struct WalkState {
   LineKind current_kind = LineKind::Text;
   int indent = 0;
   std::string text_buffer;
+  std::string href;
+  std::optional<gfx::Color> color;
+  std::optional<int> font_size_px;
 };
 
 void emit_spacer(DocumentLayout& layout) {
@@ -81,10 +131,11 @@ void emit_spacer(DocumentLayout& layout) {
   if (layout.lines.back().kind == LineKind::Spacer) {
     return;
   }
-  layout.lines.push_back(Line{LineKind::Spacer, {}, 0});
+  layout.lines.push_back(Line{LineKind::Spacer, {}, 0, {}, std::nullopt, std::nullopt});
 }
 
-void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state) {
+void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
+          const std::vector<css::Rule>& rules) {
   if (node.type == dom::NodeType::Text) {
     state.text_buffer += node.text;
     return;
@@ -93,6 +144,14 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state) {
     return;
   }
   if (node.type == dom::NodeType::Element && is_hidden(node.name)) {
+    // But still collect style rules? no, hidden.
+    return;
+  }
+
+  const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
+                                          ? compute_style(node, rules)
+                                          : css::ComputedStyle{};
+  if (computed.display_none) {
     return;
   }
 
@@ -104,24 +163,32 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state) {
   const bool br = node.name == "br";
 
   if (block) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent);
+    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
+               state.color, state.font_size_px);
   }
 
   if (hr) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent);
-    layout.lines.push_back(Line{LineKind::Rule, {}, 0});
+    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
+               state.color, state.font_size_px);
+    layout.lines.push_back(Line{LineKind::Rule, {}, 0, {}, std::nullopt, std::nullopt});
     return;
   }
   if (br) {
-    flush_text(layout, state.text_buffer, state.current_kind, state.indent);
+    flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
+               state.color, state.font_size_px);
     return;
   }
 
   WalkState local = state;
+  if (computed.color) local.color = computed.color;
+  if (computed.font_size_px) local.font_size_px = computed.font_size_px;
   if (heading) {
     local.current_kind = LineKind::Heading;
   } else if (link) {
     local.current_kind = LineKind::Link;
+    if (const auto* href = dom::find_attr(node, "href")) {
+      local.href = *href;
+    }
   }
   if (list_item) {
     local.indent = state.indent + 1;
@@ -133,11 +200,12 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state) {
   }
 
   for (const auto& child : node.children) {
-    walk(*child, layout, local);
+    walk(*child, layout, local, rules);
   }
 
   if (block) {
-    flush_text(layout, local.text_buffer, local.current_kind, local.indent);
+    flush_text(layout, local.text_buffer, local.current_kind, local.indent, local.href,
+               local.color, local.font_size_px);
     if (node.name == "p" || heading || node.name == "li" || node.name == "div" ||
         node.name == "section" || node.name == "article") {
       emit_spacer(layout);
@@ -146,6 +214,10 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state) {
     state.text_buffer.clear();
   } else {
     state.text_buffer = std::move(local.text_buffer);
+    state.current_kind = local.current_kind;
+    state.href = local.href;
+    state.color = local.color;
+    state.font_size_px = local.font_size_px;
   }
 }
 
@@ -156,9 +228,13 @@ DocumentLayout build(const dom::Node& document) {
   collect_title(document, layout.title, false);
   layout.title = collapse_whitespace(layout.title);
 
+  std::vector<css::Rule> rules;
+  collect_style_rules(document, rules);
+
   WalkState state;
-  walk(document, layout, state);
-  flush_text(layout, state.text_buffer, state.current_kind, state.indent);
+  walk(document, layout, state, rules);
+  flush_text(layout, state.text_buffer, state.current_kind, state.indent, state.href,
+             state.color, state.font_size_px);
 
   // Trim trailing spacers.
   while (!layout.lines.empty() && layout.lines.back().kind == LineKind::Spacer) {

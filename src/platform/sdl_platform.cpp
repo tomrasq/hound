@@ -51,6 +51,17 @@ std::optional<Event> translate_event(const SDL_Event& e) {
     return std::nullopt;
   case SDL_MOUSEBUTTONDOWN:
     return Event{MouseButtonDown{e.button.x, e.button.y, e.button.button}};
+  case SDL_MOUSEWHEEL: {
+    int mx = 0;
+    int my = 0;
+    SDL_GetMouseState(&mx, &my);
+    int dy = e.wheel.y;
+    if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+      dy = -dy;
+    }
+    // Natural scrolling: wheel up (dy > 0) increases scroll offset (content moves up).
+    return Event{MouseWheel{e.wheel.x, dy, mx, my}};
+  }
   case SDL_TEXTINPUT:
     return Event{TextInput{std::string(e.text.text)}};
   case SDL_KEYDOWN: {

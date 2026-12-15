@@ -18,6 +18,9 @@ struct AppState {
   std::string status = "Ready. Type a file:// URL or local path and press Enter.";
   layout::DocumentLayout document;
   bool has_document = false;
+  float scroll_y = 0.0f;
+  float scroll_target_y = 0.0f;
+  float scroll_velocity = 0.0f;
 };
 
 int run();
