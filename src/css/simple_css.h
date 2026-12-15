@@ -45,6 +45,17 @@ enum class TextAlign {
   Right,
 };
 
+// CSS `display` values. Grid/inline-block/flex are parsed; layout handling for
+// flex/inline-block matures in later milestones.
+enum class Display {
+  Block,
+  Inline,
+  InlineBlock,
+  Flex,
+  Grid,
+  None,
+};
+
 // One value per side (unset => not specified).
 struct Edges {
   std::optional<gfx::Length> top;
@@ -69,7 +80,7 @@ struct ComputedStyle {
   Edges padding;
   std::optional<gfx::Length> border_width;
   std::optional<gfx::Color> border_color;
-  bool display_none = false;
+  std::optional<Display> display; // nullopt => use the tag-name default
 };
 
 std::vector<Declaration> parse_declarations(std::string_view input);
@@ -82,6 +93,7 @@ Edges parse_edge_lengths(std::string_view value);
 std::optional<TextAlign> parse_text_align(std::string_view value);
 std::optional<gfx::Length> parse_line_height(std::string_view value);
 std::string parse_font_family(std::string_view value);
+std::optional<Display> parse_display(std::string_view value);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

@@ -282,6 +282,17 @@ std::string parse_font_family(std::string_view value) {
   return out;
 }
 
+std::optional<Display> parse_display(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "block") return Display::Block;
+  if (v == "inline") return Display::Inline;
+  if (v == "inline-block") return Display::InlineBlock;
+  if (v == "flex") return Display::Flex;
+  if (v == "grid") return Display::Grid;
+  if (v == "none") return Display::None;
+  return std::nullopt;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -391,10 +402,12 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     out.line_height = parse_line_height(decl.value);
   } else if (decl.property == "font-family") {
     out.font_family = parse_font_family(decl.value);
+  } else if (decl.property == "display") {
+    if (auto d = parse_display(decl.value)) out.display = *d;
   }
-  // display: none is parsed but not honored from author stylesheets yet:
-  // many sites hide content behind JS with display:none on wrappers, and
-  // hound has no JS engine, so honoring it would blank modern pages.
+  // NOTE: display:none is parsed but intentionally not honored from author
+  // stylesheets: many sites hide content behind JS with display:none on
+  // wrappers, and hound has no JS engine, so honoring it would blank pages.
 }
 
 ComputedStyle compute_style(const dom::Node& node,

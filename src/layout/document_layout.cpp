@@ -27,6 +27,30 @@ bool is_hidden(const std::string& name) {
   return name == "script" || name == "style" || name == "head" || name == "meta" || name == "link";
 }
 
+// Resolve the effective display for an element: the CSS `display` value when
+// specified, otherwise the tag-name default. `display:none` is intentionally
+// treated as "unspecified" so JS-gated wrappers don't blank pages. Flex/Grid
+// map to Block and inline-block to Inline until those layout modes mature.
+BoxDisplay resolve_display(const css::ComputedStyle& computed, const std::string& tag) {
+  if (computed.display) {
+    switch (*computed.display) {
+      case css::Display::Block:
+        return BoxDisplay::Block;
+      case css::Display::Inline:
+        return BoxDisplay::Inline;
+      case css::Display::InlineBlock:
+        return BoxDisplay::Inline;
+      case css::Display::Flex:
+        return BoxDisplay::Block;
+      case css::Display::Grid:
+        return BoxDisplay::Block;
+      case css::Display::None:
+        break;
+    }
+  }
+  return is_block(tag) ? BoxDisplay::Block : BoxDisplay::Inline;
+}
+
 std::string collapse_whitespace(std::string_view input) {
   std::string out;
   out.reserve(input.size());
@@ -242,18 +266,18 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
   const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
                                           ? css::compute_style(node, rules, &state.style)
                                           : css::ComputedStyle{};
-  // Many sites hide <body> until JS runs; ignore that when JS is not executing.
-  const bool allow_display_none = !(node.name == "body" || node.name == "html");
-  if (computed.display_none && allow_display_none) {
-    return;
-  }
+
+  // Resolve the effective display: CSS `display` when specified, else tag default.
+  const BoxDisplay box_display = (node.type == dom::NodeType::Element)
+                                     ? resolve_display(computed, node.name)
+                                     : BoxDisplay::Block;
 
   // Build a box for this element, linked into the box tree.
   std::shared_ptr<Box> box;
   Box* saved_box = state.current_box;
   if (node.type == dom::NodeType::Element) {
     box = std::make_shared<Box>();
-    box->display = is_block(node.name) ? BoxDisplay::Block : BoxDisplay::Inline;
+    box->display = box_display;
     box->color = computed.color;
     box->font_size_px = computed.font_size_px;
     box->font_weight = computed.font_weight;
@@ -281,7 +305,7 @@ void walk(const dom::Node& node, DocumentLayout& layout, WalkState& state,
     state.current_box = box.get();
   }
 
-  const bool block = (node.type == dom::NodeType::Element) && is_block(node.name);
+  const bool block = (node.type == dom::NodeType::Element) && (box_display == BoxDisplay::Block);
   const bool heading = (node.type == dom::NodeType::Element) && is_heading(node.name);
   const bool list_item = node.name == "li";
   const bool link = node.name == "a";
