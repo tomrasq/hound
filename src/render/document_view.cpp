@@ -25,7 +25,7 @@ Style style_for(layout::LineKind kind) {
   case layout::LineKind::Heading:
     return Style{3, gfx::rgb(20, 22, 28), 10, true};
   case layout::LineKind::Link:
-    return Style{2, gfx::rgb(30, 95, 200), 6, false};
+    return Style{2, gfx::rgb(0, 102, 204), 6, false};
   case layout::LineKind::Rule:
     return Style{2, gfx::rgb(170, 175, 185), 8, false};
   case layout::LineKind::Spacer:
@@ -37,7 +37,11 @@ Style style_for(layout::LineKind kind) {
 }
 
 void apply_line_style(Style& style, const layout::Line& line) {
-  if (line.color) style.color = *line.color;
+  // Links always render in the default link blue so they stay recognizable
+  // regardless of author stylesheet colors.
+  if (line.color && line.kind != layout::LineKind::Link) {
+    style.color = *line.color;
+  }
   style.font_weight = line.font_weight;
   style.underline = line.text_decoration_underline;
   style.background = line.background_color;
@@ -100,10 +104,11 @@ void draw_line_background(platform::SdlPlatform& platform, int x, int y, int w, 
   platform.fill_rect(gfx::Rect{x, y, w, h}, *style.background);
 }
 
-void draw_line_underline(platform::SdlPlatform& platform, int x, int y, int w,
+void draw_line_underline(platform::SdlPlatform& platform, int x, int y, int h, int w,
                          const Style& style) {
   if (!style.underline || w <= 0) return;
-  platform.fill_rect(gfx::Rect{x, y + 2, w, 1}, style.color);
+  // Draw below the text line.
+  platform.fill_rect(gfx::Rect{x, y + h - 1, w, 1}, style.color);
 }
 
 std::size_t wrap_end_any(const text::Font* font,
@@ -194,7 +199,7 @@ int paint_wrapped_line(platform::SdlPlatform& platform,
       if (line_y + h >= clip_top && line_y <= clip_bottom) {
         draw_line_background(platform, x, line_y, part_w, h, style);
         draw_text_any(platform, font, part, x, line_y, style);
-        draw_line_underline(platform, x, line_y, part_w, style);
+        draw_line_underline(platform, x, line_y, h, part_w, style);
       }
       line_y += h;
     }
