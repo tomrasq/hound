@@ -388,16 +388,16 @@ std::vector<Rule> parse_stylesheet(std::string_view input) {
 
 bool selector_matches(const Selector& sel, const dom::Node& node) {
   if (sel.parts.empty()) return false;
-  const dom::Node* cur = &node;
-  int idx = static_cast<int>(sel.parts.size()) - 1;
+  // The rightmost part must match the node itself.
+  if (!simple_matches(sel.parts.back(), node)) return false;
+  // Any remaining (ancestor) parts must match ancestors, right-to-left.
+  const dom::Node* cur = node.parent;
+  int idx = static_cast<int>(sel.parts.size()) - 2;
   while (cur && idx >= 0) {
-    if (simple_matches(sel.parts[idx], *cur)) {
-      --idx;
-      if (idx < 0) return true;
-    }
+    if (simple_matches(sel.parts[idx], *cur)) --idx;
     cur = cur->parent;
   }
-  return false;
+  return idx < 0;
 }
 
 void apply_declaration(ComputedStyle& out, const Declaration& decl) {
