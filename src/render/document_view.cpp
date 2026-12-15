@@ -32,7 +32,7 @@ Style style_for(layout::LineKind kind) {
     return Style{2, gfx::rgb(0, 0, 0), 6, false};
   case layout::LineKind::Text:
   default:
-    return Style{2, gfx::rgb(35, 38, 44), 6, false};
+    return Style{2, gfx::rgb(0, 0, 0), 6, false};
   }
 }
 
@@ -107,8 +107,8 @@ void draw_line_background(platform::SdlPlatform& platform, int x, int y, int w, 
 void draw_line_underline(platform::SdlPlatform& platform, int x, int y, int h, int w,
                          const Style& style) {
   if (!style.underline || w <= 0) return;
-  // Draw below the text line.
-  platform.fill_rect(gfx::Rect{x, y + h - 1, w, 1}, style.color);
+  // Draw below the text line, close to the text baseline.
+  platform.fill_rect(gfx::Rect{x, y + h - 3, w, 1}, style.color);
 }
 
 std::size_t wrap_end_any(const text::Font* font,
