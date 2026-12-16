@@ -29,6 +29,10 @@ public:
     
     ParseResult parse();
     
+    // Parse a bare declaration list — the content of a style="" attribute
+    // (no selector, no braces). Declarations run until ';' / '}' / EOF.
+    std::vector<Declaration> parse_inline_declarations();
+    
     // Error handling
     void set_error_handler(std::function<void(const ParseError&)> handler);
     

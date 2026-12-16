@@ -148,28 +148,48 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         apply_declarations(styled->style, matched, &parent_style, dom_node->name == "html");
     }
     
-    // Resolve inline style attribute
+    // Resolve inline style attribute. The attribute holds a bare declaration
+    // list ("color: red; margin: 0 auto"), not a stylesheet — parsing it as
+    // one yielded nothing and silently dropped every inline style.
     if (dom_node->type == hound::dom::NodeType::Element) {
         for (const auto& attr : dom_node->attributes) {
             if (attr.first == "style") {
                 parser::Parser inline_parser(attr.second, "inline://");
-                auto inline_result = inline_parser.parse();
-                for (const auto& rule : inline_result.stylesheet.rules) {
-                    for (const auto& decl : rule.declarations) {
-                        apply_property(styled->style, decl.property, decl.value, decl.important, &parent_style, false);
-                    }
+                for (const auto& decl : inline_parser.parse_inline_declarations()) {
+                    apply_property(styled->style, decl.property, decl.value,
+                                   decl.important, &parent_style, false);
                 }
                 break;
             }
         }
     }
     
-    // Resolve font-size (em/rem need the parent's computed font-size)
-    if (styled->style.font_size.unit == LengthUnit::Em) {
-        float parent_fs = resolve_length(parent_style.font_size, 0, config_.root_font_size);
-        styled->style.font_size = Length::px(styled->style.font_size.value * parent_fs);
-    } else if (styled->style.font_size.unit == LengthUnit::Rem) {
-        styled->style.font_size = Length::px(styled->style.font_size.value * config_.root_font_size);
+    // Resolve font-size to an absolute px value. em/rem/percent/ex/ch are
+    // relative to the parent's computed font-size. This runs before recursing
+    // into children, so every parent's font_size is already px when its
+    // children resolve. Resolving percent here is essential: a percent base
+    // left unresolved would make the em resolution below read
+    // resolve_length(percent, containing_width=0) == 0 and collapse every
+    // em-sized descendant to 0px (invisible text — e.g. duckduckgo links).
+    {
+        auto& fs = styled->style.font_size;
+        const float root_fs = config_.root_font_size;
+        const float parent_fs_px = (parent_style.font_size.unit == LengthUnit::Px)
+                                       ? parent_style.font_size.value
+                                       : resolve_length(parent_style.font_size, 0, root_fs);
+        float px = fs.value;
+        switch (fs.unit) {
+            case LengthUnit::Em:      px = fs.value * parent_fs_px; break;
+            case LengthUnit::Rem:     px = fs.value * root_fs; break;
+            case LengthUnit::Percent: px = fs.value / 100.0f * parent_fs_px; break;
+            case LengthUnit::Ex:      px = fs.value * parent_fs_px * 0.5f; break;
+            case LengthUnit::Ch:      px = fs.value * parent_fs_px * 0.5f; break;
+            case LengthUnit::Px:      px = fs.value; break;
+            default:                  px = resolve_length(fs, 0, root_fs); break;
+        }
+        // Guard: a computed 0/negative/NaN would render invisible text.
+        if (!(px > 0.0f)) px = root_fs;
+        fs = Length::px(px);
     }
     
     // Resolve line-height em/rem. `Normal` is kept as-is: the layout/paint

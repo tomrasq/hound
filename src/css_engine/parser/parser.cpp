@@ -89,6 +89,14 @@ ParseResult Parser::parse() {
     return result;
 }
 
+std::vector<Declaration> Parser::parse_inline_declarations() {
+    skip_trivia();
+    if (current_.type == TokenType::Eof || match_delim('}')) {
+        return {};
+    }
+    return parse_declaration_list();
+}
+
 Stylesheet Parser::parse_stylesheet() {
     Stylesheet sheet;
     sheet.source_url = source_url_;

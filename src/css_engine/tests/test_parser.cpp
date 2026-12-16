@@ -198,6 +198,120 @@ void test_cascade_and_matching() {
     std::cout << "  PASSED" << std::endl;
 }
 
+// Regression: `font-size: 1em` under a percentage-font-size ancestor used to
+// resolve to 0px (em resolution read the percent parent as containing_width=0),
+// rendering duckduckgo's links at ~0px. Percent bases must resolve against the
+// parent's computed font size, and every level must end up in absolute px.
+void test_font_size_resolution() {
+    std::cout << "Testing font-size resolution (em/percent/rem chains)..." << std::endl;
+    
+    using namespace hound;
+    auto doc = dom::make_document_ptr();
+    auto html = dom::make_element_ptr("html");
+    auto body = dom::make_element_ptr("body");
+    auto em_link = dom::make_element_ptr("a");
+    em_link->attributes.push_back({"class", "em"});
+    auto pct = dom::make_element_ptr("a");
+    pct->attributes.push_back({"class", "pct"});
+    auto nested = dom::make_element_ptr("div");
+    nested->attributes.push_back({"class", "outer"});
+    auto inner = dom::make_element_ptr("p");
+    inner->attributes.push_back({"class", "inner"});
+    // Raw pointers captured before the unique_ptrs move; Node addresses
+    // are stable.
+    dom::Node* n_html = html.get();
+    dom::Node* n_body = body.get();
+    dom::Node* n_nested = nested.get();
+    dom::Node* n_em = em_link.get();
+    dom::Node* n_pct = pct.get();
+    dom::Node* n_inner = inner.get();
+    
+    // Build bottom-up so each node is moved into its parent exactly once.
+    nested->children.push_back(std::move(inner));
+    body->children.push_back(std::move(em_link));
+    body->children.push_back(std::move(pct));
+    body->children.push_back(std::move(nested));
+    html->children.push_back(std::move(body));
+    doc->children.push_back(std::move(html));
+    
+    n_em->parent = n_body;
+    n_pct->parent = n_body;
+    n_nested->parent = n_body;
+    n_inner->parent = n_nested;
+    n_body->parent = n_html;
+    n_html->parent = doc.get();
+    
+    const char* css = R"CSS(
+        body { font-size: 100%; }        /* percent base */
+        .em   { font-size: 1em; }        /* was 0px before the fix */
+        .pct  { font-size: 90%; }
+        .outer { font-size: 2em; }       /* 32px */
+        .inner { font-size: 1.5em; }     /* 1.5 * 32 = 48px */
+    )CSS";
+    
+    parser::Parser p(css, "test://");
+    auto parsed = p.parse();
+    assert(parsed.errors.empty());
+    
+    resolver::ResolverConfig config;
+    resolver::StyleResolver resolver(config);
+    auto styled = resolver.resolve(doc.get(), {parsed.stylesheet}, "test://");
+    
+    const auto* s_em = find_styled(styled.root.get(), n_em);
+    const auto* s_pct = find_styled(styled.root.get(), n_pct);
+    const auto* s_inner = find_styled(styled.root.get(), n_inner);
+    assert(s_em && s_pct && s_inner);
+    
+    // 1em under a 100% (16px) base -> 16px, never 0
+    assert(s_em->style.font_size.unit == LengthUnit::Px);
+    assert(s_em->style.font_size.value == 16);
+    // 90% of the 16px base -> 14.4px (resolved, not left as a percent)
+    assert(s_pct->style.font_size.unit == LengthUnit::Px);
+    assert(s_pct->style.font_size.value > 14.0f && s_pct->style.font_size.value < 14.5f);
+    // Nested em chain: 2em of 16px = 32px, then 1.5em of 32px = 48px
+    assert(s_inner->style.font_size.value == 48);
+    
+    std::cout << "  PASSED" << std::endl;
+}
+
+// Regression: style="" attributes hold a bare declaration list; parsing them
+// as full stylesheets silently dropped every inline style.
+void test_inline_styles() {
+    std::cout << "Testing inline style attributes..." << std::endl;
+    
+    using namespace hound;
+    auto doc = dom::make_document_ptr();
+    auto html = dom::make_element_ptr("html");
+    auto body = dom::make_element_ptr("body");
+    auto div = dom::make_element_ptr("div");
+    div->attributes.push_back(
+        {"style", "font-size: 20px; color: #ff0000; margin: 0 auto"});
+    dom::Node* n_div = div.get();
+    
+    div->parent = body.get();
+    body->parent = html.get();
+    html->parent = doc.get();
+    body->children.push_back(std::move(div));
+    html->children.push_back(std::move(body));
+    doc->children.push_back(std::move(html));
+    
+    resolver::ResolverConfig config;
+    resolver::StyleResolver resolver(config);
+    auto styled = resolver.resolve(doc.get(), {}, "test://");
+    
+    const auto* s_div = find_styled(styled.root.get(), n_div);
+    assert(s_div != nullptr);
+    assert(s_div->style.font_size.unit == LengthUnit::Px);
+    assert(s_div->style.font_size.value == 20);
+    assert(s_div->style.color.r == 255 && s_div->style.color.g == 0 &&
+           s_div->style.color.b == 0);
+    assert(s_div->style.margin[0].unit == LengthUnit::Px &&
+           s_div->style.margin[0].value == 0);
+    assert(s_div->style.margin[1].unit == LengthUnit::Auto);
+    
+    std::cout << "  PASSED" << std::endl;
+}
+
 // Regression: real-world CSS (e.g. duckduckgo.com) contains values like
 // `z-index: calc(...)`, `var(--x)`, and malformed colors that made the
 // resolver throw std::invalid_argument from std::stof/std::stoi, terminating
@@ -346,6 +460,8 @@ int main() {
     test_font_face();
     test_specificity();
     test_cascade_and_matching();
+    test_font_size_resolution();
+    test_inline_styles();
     test_hostile_css();
     test_resolver();
     
