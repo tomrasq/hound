@@ -227,7 +227,8 @@ Token Tokenizer::scan_number() {
         std::size_t save_pos = pos_;
         int save_line = line_, save_col = column_;
         advance();
-        if (source_[pos_] == '+' || source_[pos_] == '-') advance();
+        // Bounds-check: 'e' may be the last character, leaving pos_ == size().
+        if (pos_ < source_.size() && (source_[pos_] == '+' || source_[pos_] == '-')) advance();
         bool has_exp_digits = false;
         while (pos_ < source_.size() && is_digit(source_[pos_])) {
             advance();
