@@ -5,8 +5,13 @@ what stands in the way." Any agent or contributor should read this first to
 keep sight of the horizon. It is a living document: update phase statuses as
 work lands, and link new plans back here.
 
-**Last reviewed:** 2026-12-16 (after `94d52da` — CSS engine, on top of tag
-`v0.1-proto`).
+**Companion docs:** [FIXES.md](FIXES.md) logs notable bug fixes (what/where/why)
+— read the relevant entry before touching a fixed area. [PROTOCOL.md](PROTOCOL.md)
+defines module-boundary targets; [roadmap.md](roadmap.md) the feature backlog;
+[painting-plan.md](painting-plan.md) the paint-layer plan.
+
+**Last reviewed:** 2026-12-16 (after `d75ec80` — computed-style fixes, on top
+of tag `v0.1-proto`).
 
 ---
 
