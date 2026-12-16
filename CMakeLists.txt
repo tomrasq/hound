@@ -14,9 +14,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(HOUND_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 option(HOUND_FETCH_SDL2 "Fetch SDL2 if not found on system" ON)
 
+# Enable CTest *before* descending into src/: css_engine/tests calls add_test,
+# which is only registered once CTest is enabled. (Previously include(CTest)
+# ran after add_subdirectory(src), so `ctest` found no tests.)
+include(CTest)
+
 add_subdirectory(src)
 
-include(CTest)
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()

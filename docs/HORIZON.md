@@ -70,8 +70,14 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   parser/matcher/`StyleIndex` are deleted; `src/css/` remains only as the
   transitional style DTO + border helpers. Resolver gained rightmost-key
   indexing, combinator-aware matching, correct inheritance, and shorthands.)*
-- [ ] A.3 Test infrastructure for `css_engine`: fuzz/property tests,
-  WPT-derived fixtures, `ctest` integration.
+- [~] A.3 Test infrastructure for `css_engine`: fuzz/property tests,
+  WPT-derived fixtures, `ctest` integration. *(Done: fixed `ctest` discovery
+  — `include(CTest)` ran after `add_subdirectory(src)`, so `add_test` was never
+  registered and `ctest` found nothing; added `test_css_fuzz`, a deterministic
+  mutation/garbage fuzzer for the parser+resolver (stylesheet and inline
+  `style=""` paths) with a ctest TIMEOUT hang-backstop. It caught a real
+  tokenizer OOB read on its first run — `be6af2d`. Remaining: WPT-derived
+  fixtures, which need a decision on vendoring test data.)*
 - [x] A.4 Docs audit: this document, plus updates to `architecture.md`,
   `roadmap.md`, `painting-plan.md`, `PROTOCOL.md`.
 

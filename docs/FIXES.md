@@ -17,6 +17,29 @@ Conventions:
 
 ---
 
+## Tokenizer out-of-bounds read on a trailing exponent marker
+
+- **commit:** `be6af2d`
+- **symptom:** Debug builds aborted with a `std::string_view::operator[]`
+  bounds assertion (release builds: an out-of-bounds read / potential crash)
+  on CSS where a number token ends with `e`/`E` at the very end of input
+  (e.g. a truncated or mutated `1e`). Found by the new fuzz harness at
+  seed `1311768467294899695`, iteration 446.
+- **root cause:** `scan_number`'s exponent handling advances past the `e` and
+  then reads `source_[pos_]` to check for a sign **without re-checking
+  bounds**. When `e` is the last character, `pos_ == source_.size()` and the
+  read is out of bounds.
+- **where:** `src/css_engine/parser/tokenizer.cpp:230` (`scan_number`) — the
+  sign check is now guarded by `pos_ < source_.size()`.
+- **test:** `test_css_fuzz` (the harness that found it); the bounds check
+  removes the OOB. Audited every other `source_[…]` access in the tokenizer —
+  all are guarded or occur at a point where `next()` has already ensured
+  `pos_ < size`.
+- **found by:** the css_engine fuzz harness added in A.3 — i.e. the fuzzer
+  earned its keep on its first run.
+
+---
+
 ## Tiny link fonts (~0–2px) and dropped inline `style=""` attributes
 
 - **commit:** `d75ec80` (2026-12-16)
