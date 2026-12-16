@@ -3,6 +3,8 @@
 This document tracks the browser's current state and what remains to be built.
 Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no legacy baggage, featherweight but full-featured.
 
+Painting work is tracked separately in [painting-plan.md](painting-plan.md).
+
 ## Architecture Principles
 
 - Two-pass pipeline: DOM → styled box tree (pass 1) → geometry/layout (pass 2) → paint (pass 3)
