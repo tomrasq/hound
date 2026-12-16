@@ -1,5 +1,6 @@
 add_subdirectory(dom)
 add_subdirectory(css_engine)
+add_subdirectory(html)
 
 # --- SDL2 (windowing / input / rendering) ---
 find_package(SDL2 QUIET CONFIG)
@@ -69,7 +70,6 @@ add_executable(hound
   main.cpp
   browser/app.cpp
   css/simple_css.cpp
-  html/parser.cpp
   layout/document_layout.cpp
   net/fetch.cpp
   platform/sdl_platform.cpp
@@ -103,7 +103,7 @@ if(_hound_sdl_target STREQUAL "")
   message(FATAL_ERROR "SDL2 target not found after configuration.")
 endif()
 
-target_link_libraries(hound PRIVATE ${_hound_sdl_target} ${_hound_curl_libs} hound_css_engine hound_dom)
+target_link_libraries(hound PRIVATE ${_hound_sdl_target} ${_hound_curl_libs} hound_css_engine hound_dom hound_html)
 if(FREETYPE_FOUND)
   target_include_directories(hound PRIVATE ${FREETYPE_INCLUDE_DIRS})
   target_link_libraries(hound PRIVATE ${FREETYPE_LINK_LIBRARIES})

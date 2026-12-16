@@ -85,8 +85,16 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   `roadmap.md`, `painting-plan.md`, `PROTOCOL.md`.
 
 ### Phase B — HTML5 parsing completeness
-- [ ] B.1 Tree-construction error recovery (implied end tags, stray content)
-  instead of the minimal parser.
+- [~] B.1 Tree-construction error recovery instead of the minimal parser.
+  *(Done: HTML5 implied end tags / auto-closing for `li`, `p`,
+  `option`/`optgroup`, `td`/`th`, `tr`, `thead`/`tbody`/`tfoot`, `dt`/`dd`,
+  plus the complete void-element set — the fixes real-world HTML needs most,
+  since pages routinely omit these end tags (`<li>` without `</li>` used to
+  nest instead of sibling). Extracted `hound_html` as a testable library and
+  added `test_html` (13 cases: nesting, void, auto-closing, raw text,
+  entities, comments, malformed input). Remaining for full B.1: RCDATA for
+  `title`/`textarea`, `html`/`head`/`body` insertion modes, and adoption-
+  agency misnested-tag recovery.)*
 - [ ] B.2 `charset`/encoding detection, `<base href>`, full entity table.
 
 ### Phase C — CSS completeness (the big one for "looks right")

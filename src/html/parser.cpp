@@ -33,9 +33,76 @@ std::string to_lower(std::string_view value) {
   return out;
 }
 
+// HTML5 void elements (complete list): never have content or an end tag.
 bool is_void_element(const std::string& name) {
-  return name == "br" || name == "hr" || name == "img" || name == "meta" || name == "link" ||
-         name == "input";
+  return name == "area" || name == "base" || name == "br" || name == "col" ||
+         name == "embed" || name == "hr" || name == "img" || name == "input" ||
+         name == "link" || name == "meta" || name == "param" || name == "source" ||
+         name == "track" || name == "wbr";
+}
+
+// Block-level elements that implicitly close an open <p> (HTML5 "in body":
+// close a p element in button scope before inserting these).
+bool closes_paragraph(const std::string& t) {
+  return t == "address" || t == "article" || t == "aside" || t == "blockquote" ||
+         t == "center" || t == "details" || t == "dialog" || t == "dir" ||
+         t == "div" || t == "dl" || t == "fieldset" || t == "figcaption" ||
+         t == "figure" || t == "footer" || t == "form" || t == "h1" ||
+         t == "h2" || t == "h3" || t == "h4" || t == "h5" || t == "h6" ||
+         t == "header" || t == "hgroup" || t == "hr" || t == "li" ||
+         t == "main" || t == "menu" || t == "nav" || t == "ol" || t == "p" ||
+         t == "pre" || t == "section" || t == "summary" || t == "table" ||
+         t == "ul" || t == "dt" || t == "dd";
+}
+
+// Pop open elements until one of `targets` is closed, stopping if a `boundary`
+// is hit first (the target is then not "in scope"). The document root
+// (stack[0]) is never popped. Nodes are owned by their parent's children, so
+// resizing the pointer stack never deletes anything — it only changes which
+// elements are "open". This is a practical subset of HTML5's implied-end-tag
+// generation + "has element in scope".
+void close_in_scope(std::vector<dom::Node*>& stack,
+                    const std::vector<std::string>& targets,
+                    const std::vector<std::string>& boundaries) {
+  for (std::size_t i = stack.size(); i-- > 1;) {
+    const std::string& name = stack[i]->name;
+    for (const auto& t : targets) {
+      if (name == t) {
+        stack.resize(i);
+        return;
+      }
+    }
+    for (const auto& b : boundaries) {
+      if (name == b) return;
+    }
+  }
+}
+
+// Apply HTML5 implied end-tag rules for an opening (non-void) tag: real-world
+// HTML omits many end tags (<li>, <p>, <option>, <td>, <tr>, <dt>/<dd>) and
+// browsers close the preceding element automatically.
+void apply_implied_end_tags(std::vector<dom::Node*>& stack, const std::string& tag) {
+  if (tag == "li") {
+    close_in_scope(stack, {"li"}, {"ul", "ol", "menu", "table"});
+  } else if (tag == "option") {
+    close_in_scope(stack, {"option"}, {"select", "datalist"});
+  } else if (tag == "optgroup") {
+    close_in_scope(stack, {"option", "optgroup"}, {"select"});
+  } else if (tag == "td" || tag == "th") {
+    close_in_scope(stack, {"td", "th"}, {"tr", "table"});
+  } else if (tag == "tr") {
+    close_in_scope(stack, {"tr"}, {"table", "thead", "tbody", "tfoot"});
+  } else if (tag == "thead" || tag == "tbody" || tag == "tfoot") {
+    close_in_scope(stack, {"thead", "tbody", "tfoot"}, {"table"});
+  } else if (tag == "dt" || tag == "dd") {
+    close_in_scope(stack, {"dt", "dd"}, {"dl"});
+  }
+  // Block-level elements close an open <p>.
+  if (closes_paragraph(tag)) {
+    close_in_scope(stack, {"p"}, {"table", "td", "th", "caption", "button",
+                                  "ul", "ol", "menu", "select", "svg", "math",
+                                  "applet", "object"});
+  }
 }
 
 bool is_raw_text_element(const std::string& name) {
@@ -359,6 +426,9 @@ dom::Node parse(std::string_view input) {
       continue;
     }
 
+    // Regular container element: close any elements this tag implicitly ends
+    // (HTML5 implied end tags), then open it and descend.
+    apply_implied_end_tags(stack, tag.name);
     push_child(stack, std::move(element));
     stack.push_back(stack.back()->children.back().get());
   }
