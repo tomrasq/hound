@@ -590,7 +590,7 @@ struct BuildState {
 // styled box tree. No geometry is computed here — content_box and line_boxes
 // are left empty; layout_box() fills them in pass 2.
 void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& state,
-                 const std::vector<css::Rule>& rules) {
+                 const css::StyleIndex& styles) {
   if (node.type == dom::NodeType::Text) {
     // Text becomes an anonymous inline box carrying the current style + href.
     auto tb = std::make_shared<Box>();
@@ -612,7 +612,7 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
   }
 
   const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
-                                          ? css::compute_style(node, rules, &state.style)
+                                          ? styles.compute(node, &state.style)
                                           : css::ComputedStyle{};
   const BoxDisplay box_display = (node.type == dom::NodeType::Element)
                                      ? resolve_display(computed, node.name)
@@ -661,7 +661,7 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
   local.current_box = state.current_box;
 
   for (const auto& child : node.children) {
-    build_boxes(*child, layout, local, rules);
+    build_boxes(*child, layout, local, styles);
   }
   state.current_box = saved_box;
 }
@@ -683,9 +683,10 @@ DocumentLayout build(const dom::Node& document,
     rules.insert(rules.end(), parsed.begin(), parsed.end());
   }
 
+  const css::StyleIndex styles(rules);
   BuildState state;
   state.current_box = &layout.root;
-  build_boxes(document, layout, state, rules);
+  build_boxes(document, layout, state, styles);
 
   return layout;
 }

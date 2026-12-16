@@ -1,6 +1,7 @@
 #include "browser/app.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -186,17 +188,42 @@ LoadResult load_url(const std::string& input) {
   return {parsed->to_string(), {}, "Unsupported URL scheme", false};
 }
 
+std::string lower_ascii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  return out;
+}
+
 // Collect external stylesheet URLs from <link rel="stylesheet" href="...">.
+// Skip disabled, non-screen and alternate theme sheets; fetching every colour
+// variant on sites like GitHub wastes seconds and makes the last variant win.
 void collect_stylesheet_refs(const hound::dom::Node& node,
                              std::vector<std::string>& refs) {
   if (node.type == hound::dom::NodeType::Element && node.name == "link") {
     const auto* rel = hound::dom::find_attr(node, "rel");
     const auto* href = hound::dom::find_attr(node, "href");
-    if (rel && href) {
+    const auto* media = hound::dom::find_attr(node, "media");
+    const auto* theme = hound::dom::find_attr(node, "data-color-theme");
+    bool skip = false;
+    if (media) {
+      std::string m = *media;
+      std::transform(m.begin(), m.end(), m.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (m.find("print") != std::string::npos || m.find("speech") != std::string::npos) skip = true;
+    }
+    if (theme && *theme != "light") skip = true;
+    if (hound::dom::find_attr(node, "disabled")) skip = true;
+
+    if (!skip && rel && href) {
       std::string r = *rel;
       std::transform(r.begin(), r.end(), r.begin(),
                      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      if (r.find("stylesheet") != std::string::npos) refs.push_back(*href);
+      std::string h = lower_ascii(*href);
+      // hound uses a light theme; alternate dark/contrast sheets would
+      // override the active one and cost extra network time.
+      if (h.find("dark") != std::string::npos || h.find("high_contrast") != std::string::npos) skip = true;
+      if (!skip && r.find("stylesheet") != std::string::npos && !href->empty()) refs.push_back(*href);
     }
   }
   for (const auto& child : node.children) collect_stylesheet_refs(*child, refs);
@@ -209,20 +236,32 @@ std::vector<std::string> load_external_css(const hound::dom::Node& dom,
   std::vector<std::string> refs;
   collect_stylesheet_refs(dom, refs);
   std::vector<std::string> css_list;
+  std::unordered_set<std::string> seen;
+  constexpr std::size_t kMaxStylesheets = 16;
+  constexpr std::size_t kMaxCssBytes = 6 * 1024 * 1024;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  std::size_t total_bytes = 0;
   auto base = hound::url::parse(base_url);
   for (const auto& ref : refs) {
+    if (std::chrono::steady_clock::now() >= deadline) break;
+    if (css_list.size() >= kMaxStylesheets || total_bytes >= kMaxCssBytes) break;
     std::optional<hound::url::Url> url;
     if (base) url = hound::url::resolve(*base, ref);
     else url = hound::url::parse(ref);
     if (!url) continue;
+    const std::string key = url->to_string();
+    if (!seen.insert(key).second) continue;
     std::optional<std::string> text;
     if (url->is_http()) {
-      auto response = hound::net::fetch(*url);
+      auto response = hound::net::fetch(*url, 3000);
       if (response.ok && response.status < 400) text = std::move(response.body);
     } else if (url->is_file()) {
       text = read_file(url->path);
     }
-    if (text) css_list.push_back(std::move(*text));
+    if (text) {
+      total_bytes += text->size();
+      css_list.push_back(std::move(*text));
+    }
   }
   return css_list;
 }

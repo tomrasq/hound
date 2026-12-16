@@ -2,6 +2,7 @@
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 
@@ -48,7 +49,7 @@ size_t write_header(char* ptr, size_t size, size_t nmemb, void* userdata) {
 
 } // namespace
 
-FetchResponse fetch(const url::Url& url) {
+FetchResponse fetch(const url::Url& url, int timeout_ms) {
   FetchResponse response;
 
   CURL* curl = curl_easy_init();
@@ -70,8 +71,8 @@ FetchResponse fetch(const url::Url& url) {
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &content_type);
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "hound/0.1");
   curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, ""); // enable curl's default decompression
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 20000L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min(10000, timeout_ms));
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 
   const CURLcode code = curl_easy_perform(curl);

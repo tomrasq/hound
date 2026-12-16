@@ -62,7 +62,7 @@ void parse_simple_selector(std::string_view part, SimpleSelector& out) {
       while (i < part.size() && is_selector_name_char(part[i])) ++i;
       out.class_ = lower(part.substr(start, i - start));
     } else if (c == '*') {
-      // Universal selector: matches any tag. Leave tag empty (wildcard).
+      out.universal = true;
       ++i;
     } else if (is_selector_name_char(c)) {
       const std::size_t start = i;
@@ -75,36 +75,39 @@ void parse_simple_selector(std::string_view part, SimpleSelector& out) {
   }
 }
 
+bool iequals(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const auto ca = static_cast<unsigned char>(a[i]);
+    const auto cb = static_cast<unsigned char>(b[i]);
+    if (std::tolower(ca) != std::tolower(cb)) return false;
+  }
+  return true;
+}
+
+bool has_class(std::string_view class_attr, std::string_view wanted) {
+  std::size_t pos = 0;
+  while (pos <= class_attr.size()) {
+    while (pos < class_attr.size() && std::isspace(static_cast<unsigned char>(class_attr[pos]))) ++pos;
+    if (pos >= class_attr.size()) return false;
+    std::size_t end = pos;
+    while (end < class_attr.size() && !std::isspace(static_cast<unsigned char>(class_attr[end]))) ++end;
+    if (iequals(class_attr.substr(pos, end - pos), wanted)) return true;
+    pos = end + 1;
+  }
+  return false;
+}
+
 bool simple_matches(const SimpleSelector& s, const dom::Node& node) {
   if (node.type != dom::NodeType::Element) return false;
   if (!s.tag.empty() && s.tag != node.name) return false;
   if (!s.id.empty()) {
-    if (const auto* id = dom::find_attr(node, "id")) {
-      if (lower(*id) != s.id) return false;
-    } else {
-      return false;
-    }
+    const auto* id = dom::find_attr(node, "id");
+    if (!id || !iequals(*id, s.id)) return false;
   }
   if (!s.class_.empty()) {
-    if (const auto* cls = dom::find_attr(node, "class")) {
-      // A node may have multiple space-separated classes.
-      std::string_view remaining(*cls);
-      bool found = false;
-      while (!remaining.empty()) {
-        const std::size_t sp = remaining.find(' ');
-        const std::string_view tok =
-            sp == std::string_view::npos ? remaining : remaining.substr(0, sp);
-        if (lower(tok) == s.class_) {
-          found = true;
-          break;
-        }
-        if (sp == std::string_view::npos) break;
-        remaining.remove_prefix(sp + 1);
-      }
-      if (!found) return false;
-    } else {
-      return false;
-    }
+    const auto* cls = dom::find_attr(node, "class");
+    if (!cls || !has_class(*cls, s.class_)) return false;
   }
   return true;
 }
@@ -490,7 +493,7 @@ std::vector<Rule> parse_stylesheet(std::string_view input) {
           SimpleSelector s;
           parse_simple_selector(part, s);
           // Skip empty selectors (can happen from malformed CSS)
-          if (s.tag.empty() && s.id.empty() && s.class_.empty()) continue;
+          if (s.tag.empty() && s.id.empty() && s.class_.empty() && !s.universal) continue;
           if (!s.id.empty()) ++rule.selector.specificity_a;
           if (!s.class_.empty()) ++rule.selector.specificity_b;
           if (!s.tag.empty()) ++rule.selector.specificity_c;
@@ -683,13 +686,52 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
   // wrappers, and hound has no JS engine, so honoring it would blank pages.
 }
 
-ComputedStyle compute_style(const dom::Node& node,
-                            const std::vector<Rule>& rules,
-                            const ComputedStyle* parent) {
+StyleIndex::StyleIndex(const std::vector<Rule>& rules) : rules_(&rules) {
+  for (std::size_t i = 0; i < rules.size(); ++i) {
+    const auto& parts = rules[i].selector.parts;
+    if (parts.empty()) continue;
+    const auto& sel = parts.back();
+    bool indexed = false;
+    if (!sel.tag.empty()) { by_tag_[sel.tag].push_back(i); indexed = true; }
+    if (!sel.id.empty()) { by_id_[sel.id].push_back(i); indexed = true; }
+    if (!sel.class_.empty()) { by_class_[sel.class_].push_back(i); indexed = true; }
+    if (!indexed || sel.universal) universal_.push_back(i);
+  }
+}
+
+ComputedStyle StyleIndex::compute(const dom::Node& node,
+                                  const ComputedStyle* parent) const {
   ComputedStyle style;
   if (node.type != dom::NodeType::Element) {
     return style;
   }
+
+  // Candidate rules are indexed by the rightmost compound selector, which
+  // must match the node itself. This avoids scanning every rule for every
+  // element on real pages with thousands of CSS rules.
+  std::vector<std::size_t> candidates;
+  auto add = [&](const auto& map, const std::string& key) {
+    auto it = map.find(key);
+    if (it != map.end()) {
+      candidates.insert(candidates.end(), it->second.begin(), it->second.end());
+    }
+  };
+  add(by_tag_, node.name);
+  if (const auto* id = dom::find_attr(node, "id")) add(by_id_, lower(*id));
+  if (const auto* cls = dom::find_attr(node, "class")) {
+    std::string_view remaining(*cls);
+    while (!remaining.empty()) {
+      const std::size_t sp = remaining.find(' ');
+      const std::string_view tok =
+          sp == std::string_view::npos ? remaining : remaining.substr(0, sp);
+      if (!tok.empty()) add(by_class_, lower(tok));
+      if (sp == std::string_view::npos) break;
+      remaining.remove_prefix(sp + 1);
+    }
+  }
+  candidates.insert(candidates.end(), universal_.begin(), universal_.end());
+  std::sort(candidates.begin(), candidates.end());
+  candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
   // Collect matching author rules.
   struct Match {
@@ -697,11 +739,11 @@ ComputedStyle compute_style(const dom::Node& node,
     const Rule* rule;
   };
   std::vector<Match> matches;
-  for (const auto& rule : rules) {
-    if (selector_matches(rule.selector, node)) {
-      matches.push_back({rule.selector.specificity_a, rule.selector.specificity_b,
-                         rule.selector.specificity_c, rule.order, &rule});
-    }
+  for (std::size_t idx : candidates) {
+    const auto& rule = (*rules_)[idx];
+    if (!selector_matches(rule.selector, node)) continue;
+    matches.push_back({rule.selector.specificity_a, rule.selector.specificity_b,
+                       rule.selector.specificity_c, rule.order, &rule});
   }
 
   // Sort by specificity (desc) then document order (asc). Stable so ties keep
@@ -736,6 +778,12 @@ ComputedStyle compute_style(const dom::Node& node,
   }
 
   return style;
+}
+
+ComputedStyle compute_style(const dom::Node& node,
+                            const std::vector<Rule>& rules,
+                            const ComputedStyle* parent) {
+  return StyleIndex(rules).compute(node, parent);
 }
 
 } // namespace hound::css

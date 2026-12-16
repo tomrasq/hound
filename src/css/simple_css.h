@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@ struct SimpleSelector {
   std::string tag;    // empty => matches any tag
   std::string id;
   std::string class_;
+  bool universal = false;  // explicit `*` selector
 };
 
 // A full selector, possibly descendant-separated (e.g. "div p", ".foo .bar").
@@ -121,8 +123,28 @@ std::optional<Float> parse_float(std::string_view value);
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);
 
-// Cascade: author rules by specificity + document order, then inline styles
-// (highest priority), then inherit unset inheritable properties from parent.
+// Pre-indexed stylesheet for fast cascade. Real pages often have thousands of
+// rules; indexing by the rightmost compound selector avoids scanning every rule
+// for every element.
+class StyleIndex {
+ public:
+  explicit StyleIndex(const std::vector<Rule>& rules);
+
+  // Cascade: author rules by specificity + document order, then inline styles
+  // (highest priority), then inherit unset inheritable properties from parent.
+  ComputedStyle compute(const dom::Node& node,
+                        const ComputedStyle* parent = nullptr) const;
+
+ private:
+  const std::vector<Rule>* rules_;
+  std::unordered_map<std::string, std::vector<std::size_t>> by_tag_;
+  std::unordered_map<std::string, std::vector<std::size_t>> by_id_;
+  std::unordered_map<std::string, std::vector<std::size_t>> by_class_;
+  std::vector<std::size_t> universal_;
+};
+
+// Convenience wrapper for one-off use. Prefer constructing a StyleIndex when
+// styling many nodes (as the layout pass does).
 ComputedStyle compute_style(const dom::Node& node,
                             const std::vector<Rule>& rules,
                             const ComputedStyle* parent = nullptr);

@@ -39,6 +39,7 @@ Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no l
 - Tag, class (`.foo`), id (`#bar`), combined (`div.foo#bar`) selectors
 - Descendant combinators (`div p`, `.foo .bar`)
 - Specificity ranking (a,b,c) + document order tie-breaking
+- Stylesheet rules are indexed by rightmost selector for fast cascade on large sites
 - Inline `style=""` attributes take highest priority
 - Inheritance of unset properties (`color`, `font-size`, `font-weight`) from parent
 - Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`, `background`/`background-color`, `border`/`border-width`/`border-color`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
@@ -141,6 +142,7 @@ Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no l
 - [ ] `display:none` not honored (sites hide content behind JS)
 
 #### Networking
+- [ ] Non-blocking loading (network fetches currently block the UI thread)
 - [ ] HTTP/2, HTTP/3
 - [ ] WebSockets
 - [ ] Service workers

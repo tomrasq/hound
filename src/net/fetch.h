@@ -15,6 +15,6 @@ struct FetchResponse {
   std::string error;
 };
 
-FetchResponse fetch(const url::Url& url);
+FetchResponse fetch(const url::Url& url, int timeout_ms = 20000);
 
 } // namespace hound::net
