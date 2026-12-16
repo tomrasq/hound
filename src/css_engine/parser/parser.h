@@ -40,6 +40,11 @@ private:
     // Current token
     Token current_;
     
+    // Set by parse_selector_component when its compound chain ended after
+    // consuming whitespace: the next component is descendant-separated.
+    // (parse_selector needs this to detect `div p` vs `divp`.)
+    bool compound_trailing_space_ = false;
+    
     // Error collection
     std::vector<ParseError> errors_;
     bool has_fatal_error_ = false;

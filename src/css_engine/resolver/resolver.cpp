@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <sstream>
+#include <unordered_set>
 
 #include "../../dom/node.h"
 #include "../parser/parser.h"
@@ -21,7 +22,7 @@ StyleResolver::StyleResolver(const ResolverConfig& config) : config_(config) {
         const char* default_ua = R"CSS(
             html { display: block; }
             body { display: block; margin: 8px; }
-            div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, header, footer, nav, main, section, article, aside { display: block; }
+            div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, header, footer, nav, main, section, article, aside, title, blockquote, form, fieldset, address, figure, figcaption, details, summary, dl, dt, dd, center, hgroup { display: block; }
             span, a, strong, em, b, i, u, small, code { display: inline; }
             img { display: inline; }
             br { display: inline; content: "\A"; white-space: pre; }
@@ -55,13 +56,16 @@ StyledDom StyleResolver::resolve(hound::dom::Node* dom_root,
     
     if (!dom_root) return result;
     
+    // Bucket rules by rightmost selector once per document (see RuleIndex).
+    RuleIndex index = build_rule_index(author_sheets);
+    
     // Initial style (for root)
     ComputedStyle initial = initial_style();
     initial.font_size = Length::px(config_.root_font_size);
     initial.font_family = config_.default_font_family;
     
     // Build styled tree
-    result.root = resolve_node(dom_root, nullptr, initial, author_sheets, base_url, "");
+    result.root = resolve_node(dom_root, nullptr, initial, index, base_url, "");
     
     return result;
 }
@@ -69,7 +73,7 @@ StyledDom StyleResolver::resolve(hound::dom::Node* dom_root,
 std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_node,
                                                          StyledNode* parent_styled,
                                                          const ComputedStyle& parent_style,
-                                                         const std::vector<hound::css::Stylesheet>& author_sheets,
+                                                         const RuleIndex& index,
                                                          std::string_view base_url,
                                                          std::string_view pseudo_type) {
     auto styled = std::make_unique<StyledNode>();
@@ -88,14 +92,15 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         styled->style.font_size = Length::px(config_.root_font_size);
         styled->style.font_family = config_.default_font_family;
     } else {
-        // Element: cascade styles
-        styled->style = parent_style;
-        styled->style.is_inherited = true;
+        // Element: start from the initial style, seed only the inheritable
+        // properties from the parent, then let the cascade override. Starting
+        // from a full parent copy would leak non-inherited properties
+        // (margin, background, display, ...) into every descendant.
+        styled->style = initial_style();
+        seed_inheritable(styled->style, parent_style);
         
-        // Collect matched rules
-        auto matched = collect_matched_rules(dom_node, author_sheets);
-        
-        // Apply cascade
+        // Collect matched rules and apply the cascade
+        auto matched = collect_matched_rules(dom_node, index);
         apply_declarations(styled->style, matched, &parent_style, dom_node->name == "html");
     }
     
@@ -115,10 +120,7 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         }
     }
     
-    // Inherit from parent (for inheritable properties not set by cascade)
-    inherit_properties(styled->style, parent_style);
-    
-    // Resolve font-size (needs parent for em/rem)
+    // Resolve font-size (em/rem need the parent's computed font-size)
     if (styled->style.font_size.unit == LengthUnit::Em) {
         float parent_fs = resolve_length(parent_style.font_size, 0, config_.root_font_size);
         styled->style.font_size = Length::px(styled->style.font_size.value * parent_fs);
@@ -126,21 +128,35 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         styled->style.font_size = Length::px(styled->style.font_size.value * config_.root_font_size);
     }
     
-    // Resolve line-height
-    if (styled->style.line_height.unit == LengthUnit::Normal) {
-        // Normal = ~1.2 * font-size
-        float fs = resolve_length(styled->style.font_size, 0, config_.root_font_size);
-        styled->style.line_height = Length::px(fs * 1.2f);
-    } else if (styled->style.line_height.unit == LengthUnit::Em) {
+    // Resolve line-height em/rem. `Normal` is kept as-is: the layout/paint
+    // layers map it to the font's default line height.
+    if (styled->style.line_height.unit == LengthUnit::Em) {
         float fs = resolve_length(styled->style.font_size, 0, config_.root_font_size);
         styled->style.line_height = Length::px(styled->style.line_height.value * fs);
     } else if (styled->style.line_height.unit == LengthUnit::Rem) {
         styled->style.line_height = Length::px(styled->style.line_height.value * config_.root_font_size);
     }
     
+    // Resolve em/rem in the remaining length-bearing properties
+    {
+        const float parent_fs = resolve_length(parent_style.font_size, 0, config_.root_font_size);
+        const float root_fs = config_.root_font_size;
+        auto rl = [&](Length& l) {
+            if (l.unit == LengthUnit::Em) l = Length::px(l.value * parent_fs);
+            else if (l.unit == LengthUnit::Rem) l = Length::px(l.value * root_fs);
+        };
+        auto& s = styled->style;
+        rl(s.width); rl(s.height); rl(s.min_width); rl(s.min_height);
+        rl(s.max_width); rl(s.max_height);
+        for (auto& l : s.margin) rl(l);
+        for (auto& l : s.padding) rl(l);
+        for (auto& l : s.border_width) rl(l);
+        rl(s.flex_basis); rl(s.row_gap); rl(s.column_gap);
+    }
+    
     // Process children
     for (const auto& child : dom_node->children) {
-        auto styled_child = resolve_node(child.get(), styled.get(), styled->style, author_sheets, base_url, "");
+        auto styled_child = resolve_node(child.get(), styled.get(), styled->style, index, base_url, "");
         if (styled_child) {
             styled->children.push_back(std::move(styled_child));
         }
@@ -171,50 +187,169 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
     return styled;
 }
 
-std::vector<StyleResolver::MatchedRule> StyleResolver::collect_matched_rules(
-    hound::dom::Node* node, const std::vector<hound::css::Stylesheet>& author_sheets) const {
+StyleResolver::RuleIndex StyleResolver::build_rule_index(
+    const std::vector<hound::css::Stylesheet>& sheets) const {
     
-    std::vector<MatchedRule> matched;
+    RuleIndex index;
+    int order_counter = 0;
     
-    // UA rules (origin 0)
-    for (const auto& rule : ua_sheet_.rules) {
-        for (const auto& sel : rule.selectors) {
-            if (match_selector(sel, node)) {
-                matched.push_back({&rule, sel.specificity, 0, false});
-            }
-        }
-    }
-    
-    // User stylesheet (origin 1) - not implemented yet
-    
-    // Author rules (origin 2)
-    for (const auto& sheet : author_sheets) {
+    auto add_sheet = [&](const hound::css::Stylesheet& sheet, int origin) {
         for (const auto& rule : sheet.rules) {
             for (const auto& sel : rule.selectors) {
-                if (match_selector(sel, node)) {
-                    matched.push_back({&rule, sel.specificity, 2, false});
+                if (sel.components.empty()) continue;
+                const auto& rightmost = sel.components.back();
+                RuleEntry entry{&rule, &sel, origin, order_counter++};
+                switch (rightmost.type) {
+                    case hound::css::SelectorComponent::Type::Tag:
+                        index.by_tag[rightmost.value].push_back(entry);
+                        break;
+                    case hound::css::SelectorComponent::Type::Id:
+                        index.by_id[rightmost.value].push_back(entry);
+                        break;
+                    case hound::css::SelectorComponent::Type::Class:
+                        index.by_class[rightmost.value].push_back(entry);
+                        break;
+                    case hound::css::SelectorComponent::Type::Universal:
+                        index.universal.push_back(entry);
+                        break;
+                    default:
+                        // Attribute/pseudo-class rightmost: no cheap bucket
+                        index.always.push_back(entry);
+                        break;
+                }
+            }
+        }
+    };
+    
+    add_sheet(ua_sheet_, 0);
+    for (const auto& sheet : sheets) {
+        add_sheet(sheet, 2);
+    }
+    
+    return index;
+}
+
+std::vector<StyleResolver::MatchedRule> StyleResolver::collect_matched_rules(
+    hound::dom::Node* node, const RuleIndex& index) const {
+    
+    std::vector<MatchedRule> matched;
+    if (!node || node->type != hound::dom::NodeType::Element) {
+        return matched;
+    }
+    
+    // Gather candidates from the buckets that can apply to this node.
+    std::vector<RuleEntry> candidates;
+    auto collect = [&](const std::vector<RuleEntry>& entries) {
+        candidates.insert(candidates.end(), entries.begin(), entries.end());
+    };
+    
+    if (auto it = index.by_tag.find(node->name); it != index.by_tag.end()) {
+        collect(it->second);
+    }
+    for (const auto& [name, value] : node->attributes) {
+        if (name == "id") {
+            if (auto it = index.by_id.find(value); it != index.by_id.end()) {
+                collect(it->second);
+            }
+        } else if (name == "class") {
+            std::istringstream iss(value);
+            std::string cls;
+            while (iss >> cls) {
+                if (auto it = index.by_class.find(cls); it != index.by_class.end()) {
+                    collect(it->second);
                 }
             }
         }
     }
+    collect(index.universal);
+    collect(index.always);
     
-    // Sort by origin, then specificity, then order (stable)
+    // Test candidates, deduplicating by selector pointer (one selector can be
+    // reachable through several buckets, e.g. tag + universal).
+    std::unordered_set<const hound::css::Selector*> seen;
+    for (const auto& e : candidates) {
+        if (!seen.insert(e.selector).second) continue;
+        if (match_selector(*e.selector, node)) {
+            matched.push_back({e.rule, e.selector, e.selector->specificity,
+                               e.origin, e.order, false});
+        }
+    }
+    
+    // Cascade order: origin, then specificity, then source order (stable).
     std::stable_sort(matched.begin(), matched.end(), [](const MatchedRule& a, const MatchedRule& b) {
         if (a.origin != b.origin) return a.origin < b.origin;
         if (a.specificity != b.specificity) return a.specificity < b.specificity;
-        return false;  // preserve source order
+        return a.order < b.order;
     });
     
     return matched;
 }
 
-bool StyleResolver::match_selector(const hound::css::Selector& sel, hound::dom::Node* node) const {
-    // Simplified: match rightmost simple selector against node
-    // Real implementation would do full tree matching
+static hound::dom::Node* previous_element_sibling(const hound::dom::Node& node) {
+    if (!node.parent) return nullptr;
+    const auto& siblings = node.parent->children;
+    for (std::size_t i = siblings.size(); i-- > 0;) {
+        if (siblings[i].get() == &node) {
+            // Walk backwards past non-element nodes
+            for (std::size_t j = i; j-- > 0;) {
+                if (siblings[j]->type == hound::dom::NodeType::Element) {
+                    return siblings[j].get();
+                }
+            }
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
+bool StyleResolver::match_selector(const hound::css::Selector& sel,
+                                   hound::dom::Node* node) const {
     if (sel.components.empty()) return false;
+    return match_selector_from(sel.components, sel.components.size() - 1, node);
+}
+
+// Right-to-left matching: comps[idx] is matched against `node`; the
+// combinator stored on comps[idx-1] describes how comps[idx-1] relates to
+// comps[idx] (None = same node, i.e. a compound selector).
+bool StyleResolver::match_selector_from(
+    const std::vector<hound::css::SelectorComponent>& comps,
+    std::size_t idx, hound::dom::Node* node) const {
     
-    const auto& rightmost = sel.components.back();
-    return match_simple_selector(rightmost, node);
+    if (!match_simple_selector(comps[idx], node)) return false;
+    if (idx == 0) return true;
+    
+    const auto& comp = comps[idx - 1];
+    switch (comp.combinator) {
+        case hound::css::SelectorCombinator::None:
+            // Compound: the next component must match the same node
+            return match_selector_from(comps, idx - 1, node);
+            
+        case hound::css::SelectorCombinator::Descendant:
+            for (hound::dom::Node* a = node->parent; a; a = a->parent) {
+                if (match_selector_from(comps, idx - 1, a)) return true;
+            }
+            return false;
+            
+        case hound::css::SelectorCombinator::Child:
+            return node->parent && match_selector_from(comps, idx - 1, node->parent);
+            
+        case hound::css::SelectorCombinator::NextSibling: {
+            hound::dom::Node* prev = previous_element_sibling(*node);
+            return prev && match_selector_from(comps, idx - 1, prev);
+        }
+            
+        case hound::css::SelectorCombinator::SubsequentSibling: {
+            for (hound::dom::Node* s = previous_element_sibling(*node); s;
+                 s = previous_element_sibling(*s)) {
+                if (match_selector_from(comps, idx - 1, s)) return true;
+            }
+            return false;
+        }
+            
+        case hound::css::SelectorCombinator::Column:
+            return false;  // '||' column combinator: not supported
+    }
+    return false;
 }
 
 bool StyleResolver::match_simple_selector(const hound::css::SelectorComponent& comp, hound::dom::Node* node) const {
@@ -280,9 +415,16 @@ bool StyleResolver::match_simple_selector(const hound::css::SelectorComponent& c
 
 void StyleResolver::apply_declarations(ComputedStyle& style, const std::vector<MatchedRule>& matched,
                                         const ComputedStyle* parent_style, bool is_root) const {
-    for (const auto& mr : matched) {
-        for (const auto& decl : mr.rule->declarations) {
-            apply_property(style, decl.property, decl.value, decl.important || mr.important, parent_style, is_root);
+    // Two passes: normal declarations in cascade order first, then `!important`
+    // ones in the same order — so an author !important beats a later normal
+    // declaration of higher specificity, per the cascade spec.
+    for (int important_pass = 0; important_pass <= 1; ++important_pass) {
+        for (const auto& mr : matched) {
+            for (const auto& decl : mr.rule->declarations) {
+                if (decl.important != (important_pass == 1)) continue;
+                apply_property(style, decl.property, decl.value,
+                               decl.important || mr.important, parent_style, is_root);
+            }
         }
     }
 }
@@ -299,6 +441,7 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
             std::string v = std::get<std::string>(value);
             if (v == "block") style.display = Display::Block;
             else if (v == "inline") style.display = Display::Inline;
+            else if (v == "inline-block") style.display = Display::InlineBlock;
             else if (v == "flex") style.display = Display::Flex;
             else if (v == "inline-flex") style.display = Display::InlineFlex;
             else if (v == "grid") style.display = Display::Grid;
@@ -321,87 +464,67 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
     }
     // Width/height
     else if (prop == "width") {
-        if (std::holds_alternative<Length>(value)) style.width = std::get<Length>(value);
-        else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "auto") style.width = Length::auto_();
-            else if (v == "fit-content") style.width = Length::auto_();  // simplified
+        if (auto l = as_length(value)) {
+            style.width = *l;
+        } else if (const auto* s = std::get_if<std::string>(&value)) {
+            if (*s == "fit-content" || *s == "max-content" || *s == "min-content") {
+                style.width = Length::auto_();  // simplified
+            }
         }
     }
     else if (prop == "height") {
-        if (std::holds_alternative<Length>(value)) style.height = std::get<Length>(value);
-        else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "auto") style.height = Length::auto_();
-        }
+        if (auto l = as_length(value)) style.height = *l;
     }
     else if (prop == "min-width") {
-        if (std::holds_alternative<Length>(value)) style.min_width = std::get<Length>(value);
+        if (auto l = as_length(value)) style.min_width = *l;
     }
     else if (prop == "min-height") {
-        if (std::holds_alternative<Length>(value)) style.min_height = std::get<Length>(value);
+        if (auto l = as_length(value)) style.min_height = *l;
     }
     else if (prop == "max-width") {
-        if (std::holds_alternative<Length>(value)) style.max_width = std::get<Length>(value);
-        else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "none") style.max_width = Length::none();
-        }
+        if (auto l = as_length(value)) style.max_width = *l;
+        // "none" keeps the default Length::none()
     }
     else if (prop == "max-height") {
-        if (std::holds_alternative<Length>(value)) style.max_height = std::get<Length>(value);
-        else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "none") style.max_height = Length::none();
-        }
+        if (auto l = as_length(value)) style.max_height = *l;
     }
     // Margin
     else if (prop == "margin" || prop == "margin-top" || prop == "margin-right" || 
              prop == "margin-bottom" || prop == "margin-left") {
         int idx = (prop == "margin") ? -1 : (prop == "margin-top") ? 0 : (prop == "margin-right") ? 1 : (prop == "margin-bottom") ? 2 : 3;
-        if (std::holds_alternative<Length>(value)) {
-            Length len = std::get<Length>(value);
-            if (idx == -1) {
-                for (int i = 0; i < 4; ++i) style.margin[i] = len;
-            } else {
-                style.margin[idx] = len;
-            }
-        } else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "auto") {
-                Length len = Length::auto_();
-                if (idx == -1) for (int i = 0; i < 4; ++i) style.margin[i] = len;
-                else style.margin[idx] = len;
-            }
+        Length edges[4];
+        if (as_edge_list(value, edges)) {
+            if (idx == -1) for (int i = 0; i < 4; ++i) style.margin[i] = edges[i];
+            else style.margin[idx] = edges[idx];
         }
     }
     // Padding
     else if (prop == "padding" || prop == "padding-top" || prop == "padding-right" || 
              prop == "padding-bottom" || prop == "padding-left") {
         int idx = (prop == "padding") ? -1 : (prop == "padding-top") ? 0 : (prop == "padding-right") ? 1 : (prop == "padding-bottom") ? 2 : 3;
-        if (std::holds_alternative<Length>(value)) {
-            Length len = std::get<Length>(value);
-            if (idx == -1) for (int i = 0; i < 4; ++i) style.padding[i] = len;
-            else style.padding[idx] = len;
+        Length edges[4];
+        if (as_edge_list(value, edges)) {
+            if (idx == -1) for (int i = 0; i < 4; ++i) style.padding[i] = edges[i];
+            else style.padding[idx] = edges[idx];
         }
     }
     // Border
     else if (prop == "border-width" || prop == "border-top-width" || prop == "border-right-width" || 
              prop == "border-bottom-width" || prop == "border-left-width") {
         int idx = (prop == "border-width") ? -1 : (prop == "border-top-width") ? 0 : (prop == "border-right-width") ? 1 : (prop == "border-bottom-width") ? 2 : 3;
-        if (std::holds_alternative<Length>(value)) {
-            Length len = std::get<Length>(value);
-            if (idx == -1) for (int i = 0; i < 4; ++i) style.border_width[i] = len;
-            else style.border_width[idx] = len;
-        } else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            Length len;
-            if (v == "thin") len = Length::px(1);
-            else if (v == "medium") len = Length::px(3);
-            else if (v == "thick") len = Length::px(5);
-            else len = Length::px(0);
-            if (idx == -1) for (int i = 0; i < 4; ++i) style.border_width[i] = len;
-            else style.border_width[idx] = len;
+        Length edges[4];
+        bool ok = false;
+        if (const auto* s = std::get_if<std::string>(&value)) {
+            if (*s == "thin") { for (auto& e : edges) e = Length::px(1); ok = true; }
+            else if (*s == "medium") { for (auto& e : edges) e = Length::px(3); ok = true; }
+            else if (*s == "thick") { for (auto& e : edges) e = Length::px(5); ok = true; }
+            else ok = as_edge_list(value, edges);
+        } else {
+            ok = as_edge_list(value, edges);
+        }
+        if (ok) {
+            if (idx == -1) for (int i = 0; i < 4; ++i) style.border_width[i] = edges[i];
+            else style.border_width[idx] = edges[idx];
         }
     }
     else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" || 
@@ -434,6 +557,161 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
             Color c = std::get<Color>(value);
             if (idx == -1) for (int i = 0; i < 4; ++i) style.border_color[i] = c;
             else style.border_color[idx] = c;
+        }
+    }
+    // Border shorthands: `border: [width] [style] [color]` in any order,
+    // plus per-side `border-top` / `border-right` / `border-bottom` / `border-left`.
+    else if (prop == "border" || prop == "border-top" || prop == "border-right" ||
+             prop == "border-bottom" || prop == "border-left") {
+        int idx = (prop == "border") ? -1
+                  : (prop == "border-top") ? 0
+                  : (prop == "border-right") ? 1
+                  : (prop == "border-bottom") ? 2 : 3;
+        
+        std::vector<std::string> tokens;
+        if (const auto* s = std::get_if<std::string>(&value)) {
+            std::istringstream iss(*s);
+            std::string t;
+            while (iss >> t) tokens.push_back(t);
+        }
+        
+        Length w[4] = {};
+        BorderStyle bs[4] = {};
+        Color col[4] = {};
+        bool has_w[4] = {}, has_bs[4] = {}, has_col[4] = {};
+        
+        auto parse_style_kw = [](const std::string& t, BorderStyle& out) {
+            if (t == "none") { out = BorderStyle::None; return true; }
+            if (t == "hidden") { out = BorderStyle::Hidden; return true; }
+            if (t == "dotted") { out = BorderStyle::Dotted; return true; }
+            if (t == "dashed") { out = BorderStyle::Dashed; return true; }
+            if (t == "solid") { out = BorderStyle::Solid; return true; }
+            if (t == "double") { out = BorderStyle::Double; return true; }
+            if (t == "groove") { out = BorderStyle::Groove; return true; }
+            if (t == "ridge") { out = BorderStyle::Ridge; return true; }
+            if (t == "inset") { out = BorderStyle::Inset; return true; }
+            if (t == "outset") { out = BorderStyle::Outset; return true; }
+            return false;
+        };
+        
+        for (const auto& t : tokens) {
+            BorderStyle style_kw;
+            Color c;
+            if (parse_style_kw(t, style_kw)) {
+                for (int i = 0; i < 4; ++i) { bs[i] = style_kw; has_bs[i] = true; }
+            } else if (try_color_token(t, c)) {
+                for (int i = 0; i < 4; ++i) { col[i] = c; has_col[i] = true; }
+            } else if (auto l = parse_length_token(t)) {
+                for (int i = 0; i < 4; ++i) { w[i] = *l; has_w[i] = true; }
+            }
+            // Unknown tokens are ignored
+        }
+        
+        for (int i = 0; i < 4; ++i) {
+            if (idx != -1 && i != idx) continue;
+            if (has_w[i]) style.border_width[i] = w[i];
+            if (has_bs[i]) style.border_style[i] = bs[i];
+            if (has_col[i]) style.border_color[i] = col[i];
+        }
+    }
+    // Background shorthand: extracts a color and/or url(...) image; other
+    // keywords (repeat/position/size/attachment) are ignored for now.
+    else if (prop == "background") {
+        std::vector<std::string> tokens;
+        if (const auto* s = std::get_if<std::string>(&value)) {
+            std::istringstream iss(*s);
+            std::string t;
+            while (iss >> t) tokens.push_back(t);
+        }
+        for (const auto& t : tokens) {
+            Color c;
+            if (t.rfind("url(", 0) == 0) {
+                auto open = t.find('(');
+                auto close = t.rfind(')');
+                if (open != std::string::npos && close != std::string::npos && close > open) {
+                    std::string url = t.substr(open + 1, close - open - 1);
+                    if (url.size() >= 2 &&
+                        ((url.front() == '"' && url.back() == '"') ||
+                         (url.front() == '\'' && url.back() == '\''))) {
+                        url = url.substr(1, url.size() - 2);
+                    }
+                    style.background_image = url;
+                }
+            } else if (try_color_token(t, c)) {
+                style.background_color = c;
+            }
+        }
+    }
+    // list-style shorthand: type and/or position keyword
+    else if (prop == "list-style") {
+        std::vector<std::string> tokens;
+        if (const auto* s = std::get_if<std::string>(&value)) {
+            std::istringstream iss(*s);
+            std::string t;
+            while (iss >> t) tokens.push_back(t);
+        }
+        for (const auto& t : tokens) {
+            if (t == "none") style.list_style_type = ListStyleType::None;
+            else if (t == "disc") style.list_style_type = ListStyleType::Disc;
+            else if (t == "circle") style.list_style_type = ListStyleType::Circle;
+            else if (t == "square") style.list_style_type = ListStyleType::Square;
+            else if (t == "decimal") style.list_style_type = ListStyleType::Decimal;
+            else if (t == "decimal-leading-zero") style.list_style_type = ListStyleType::DecimalLeadingZero;
+            else if (t == "lower-roman") style.list_style_type = ListStyleType::LowerRoman;
+            else if (t == "upper-roman") style.list_style_type = ListStyleType::UpperRoman;
+            else if (t == "lower-alpha" || t == "lower-latin") style.list_style_type = ListStyleType::LowerAlpha;
+            else if (t == "upper-alpha" || t == "upper-latin") style.list_style_type = ListStyleType::UpperAlpha;
+            else if (t == "lower-greek") style.list_style_type = ListStyleType::LowerGreek;
+            else if (t == "outside") style.list_style_position = ListStylePosition::Outside;
+            else if (t == "inside") style.list_style_position = ListStylePosition::Inside;
+        }
+    }
+    // flex shorthand: <grow> <shrink> <basis> keywords or numbers
+    else if (prop == "flex") {
+        std::vector<std::string> tokens;
+        if (const auto* s = std::get_if<std::string>(&value)) {
+            std::istringstream iss(*s);
+            std::string t;
+            while (iss >> t) tokens.push_back(t);
+        } else if (std::holds_alternative<float>(value)) {
+            tokens.push_back(std::to_string(std::get<float>(value)));
+        }
+        bool grow_set = false;
+        for (const auto& t : tokens) {
+            if (t == "none") {
+                style.flex_grow = 0; style.flex_shrink = 0;
+                style.flex_basis = Length::auto_();
+            } else if (t == "auto") {
+                style.flex_grow = 1; style.flex_shrink = 1;
+                style.flex_basis = Length::auto_();
+            } else if (t == "initial") {
+                style.flex_grow = 0; style.flex_shrink = 1;
+                style.flex_basis = Length::auto_();
+            } else if (!grow_set && !t.empty() &&
+                       (std::isdigit(static_cast<unsigned char>(t[0])) ||
+                        t[0] == '.' || t[0] == '+' || t[0] == '-')) {
+                try {
+                    style.flex_grow = std::stof(t);
+                    grow_set = true;
+                } catch (const std::exception&) {
+                }
+            } else if (auto l = parse_length_token(t)) {
+                style.flex_basis = *l;
+            }
+        }
+    }
+    // Gap (flex/grid containers)
+    else if (prop == "gap" || prop == "row-gap" || prop == "column-gap") {
+        Length edges[4];
+        if (as_edge_list(value, edges)) {
+            if (prop == "gap") {
+                style.row_gap = edges[0];
+                style.column_gap = edges[1];
+            } else if (prop == "row-gap") {
+                style.row_gap = edges[0];
+            } else {
+                style.column_gap = edges[0];
+            }
         }
     }
     // Flexbox
@@ -681,19 +959,166 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
     }
 }
 
-void StyleResolver::inherit_properties(ComputedStyle& child, const ComputedStyle& parent) const {
-    // Inheritable properties (CSS spec)
-    if (child.color.a == 0 && child.color.r == 0 && child.color.g == 0 && child.color.b == 0) {
-        child.color = parent.color;  // only if not explicitly set
+// Seed only the CSS-inheritable properties from the parent. Runs BEFORE the
+// cascade, so author rules always override inherited values and
+// non-inherited properties (margin, background, display, ...) never leak
+// from parent to child.
+void StyleResolver::seed_inheritable(ComputedStyle& child, const ComputedStyle& parent) const {
+    child.color = parent.color;
+    child.font_family = parent.font_family;
+    child.font_size = parent.font_size;
+    child.font_weight = parent.font_weight;
+    child.font_style = parent.font_style;
+    child.line_height = parent.line_height;
+    child.text_align = parent.text_align;
+    child.text_decoration_line = parent.text_decoration_line;
+    child.text_decoration_style = parent.text_decoration_style;
+    child.text_decoration_color = parent.text_decoration_color;
+    child.visibility = parent.visibility;
+    child.white_space = parent.white_space;
+    child.text_transform = parent.text_transform;
+    child.word_break = parent.word_break;
+    child.direction = parent.direction;
+    child.writing_mode = parent.writing_mode;
+    child.list_style_type = parent.list_style_type;
+    child.list_style_position = parent.list_style_position;
+    child.list_style_image = parent.list_style_image;
+    child.border_collapse = parent.border_collapse;
+    child.caption_side = parent.caption_side;
+    child.empty_cells = parent.empty_cells;
+    child.cursor = parent.cursor;
+}
+
+// --- Value coercion helpers -------------------------------------------------
+
+// Parse one CSS length token: "0", "16px", "1.5em", "10%", "auto", "2rem",
+// "12pt", ... A bare number means px in length context. Multi-token strings
+// ("0 auto") are rejected here; as_edge_list splits those first.
+std::optional<Length> StyleResolver::parse_length_token(std::string_view tok) {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) tok.remove_prefix(1);
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) tok.remove_suffix(1);
+    if (tok.empty()) return std::nullopt;
+    if (tok == "auto") return Length::auto_();
+    // Must be a single token: no interior whitespace
+    if (tok.find_first_of(" \t\n\r") != std::string_view::npos) return std::nullopt;
+    
+    // Percentage
+    if (tok.back() == '%') {
+        float v = 0;
+        try {
+            v = std::stof(std::string(tok.substr(0, tok.size() - 1)));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return Length::percent(v);
     }
-    if (child.font_family.empty()) child.font_family = parent.font_family;
-    // font-size already resolved
-    // line-height already resolved
-    if (child.text_align == TextAlign::Left) child.text_align = parent.text_align;  // simplified
-    if (child.white_space == WhiteSpace::Normal) child.white_space = parent.white_space;
-    if (child.text_transform == TextTransform::None) child.text_transform = parent.text_transform;
-    if (child.direction == Direction::Ltr) child.direction = parent.direction;
-    if (child.writing_mode == WritingMode::HorizontalTb) child.writing_mode = parent.writing_mode;
+    
+    // Split trailing alphabetic unit from the number
+    std::size_t split = tok.size();
+    while (split > 0 && std::isalpha(static_cast<unsigned char>(tok[split - 1]))) --split;
+    if (split == 0) return std::nullopt;  // no numeric part
+    std::string_view num_str = tok.substr(0, split);
+    std::string unit(tok.substr(split));
+    
+    float v = 0;
+    try {
+        v = std::stof(std::string(num_str));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    
+    if (unit.empty() || unit == "px") return Length::px(v);
+    if (unit == "em") return Length::em(v);
+    if (unit == "rem") return Length::rem(v);
+    if (unit == "ex") return Length{LengthUnit::Ex, v};
+    if (unit == "ch") return Length{LengthUnit::Ch, v};
+    if (unit == "pt") return Length{LengthUnit::Pt, v};
+    if (unit == "pc") return Length{LengthUnit::Pc, v};
+    if (unit == "in") return Length{LengthUnit::In, v};
+    if (unit == "cm") return Length{LengthUnit::Cm, v};
+    if (unit == "mm") return Length{LengthUnit::Mm, v};
+    if (unit == "vw") return Length{LengthUnit::Vw, v};
+    if (unit == "vh") return Length{LengthUnit::Vh, v};
+    if (unit == "vmin") return Length{LengthUnit::Vmin, v};
+    if (unit == "vmax") return Length{LengthUnit::Vmax, v};
+    return Length::px(v);  // unknown unit: assume px
+}
+
+// Coerce a typed CssValue to a Length: Length passes through, bare numbers
+// mean px, strings go through the token parser.
+std::optional<Length> StyleResolver::as_length(const hound::css::CssValue& value) {
+    if (const auto* l = std::get_if<Length>(&value)) return *l;
+    if (const auto* f = std::get_if<float>(&value)) return Length::px(*f);
+    if (const auto* i = std::get_if<int>(&value)) return Length::px(static_cast<float>(*i));
+    if (const auto* s = std::get_if<std::string>(&value)) return parse_length_token(*s);
+    return std::nullopt;
+}
+
+// Coerce a CssValue to four edge lengths using the CSS 1/2/3/4-value
+// shorthand rules (top right bottom left).
+bool StyleResolver::as_edge_list(const hound::css::CssValue& value, Length out[4]) {
+    if (auto l = as_length(value)) {
+        for (int i = 0; i < 4; ++i) out[i] = *l;
+        return true;
+    }
+    const auto* s = std::get_if<std::string>(&value);
+    if (!s) return false;
+    
+    std::vector<Length> vals;
+    std::size_t i = 0;
+    while (i < s->size()) {
+        while (i < s->size() && std::isspace(static_cast<unsigned char>((*s)[i]))) ++i;
+        std::size_t start = i;
+        while (i < s->size() && !std::isspace(static_cast<unsigned char>((*s)[i]))) ++i;
+        if (i > start) {
+            auto l = parse_length_token(s->substr(start, i - start));
+            if (!l) return false;  // non-length token in an edge list: reject
+            vals.push_back(*l);
+        }
+    }
+    if (vals.empty()) return false;
+    
+    out[0] = vals[0];                                              // top
+    out[1] = vals.size() >= 2 ? vals[1] : vals[0];                 // right
+    out[2] = vals.size() >= 3 ? vals[2] : vals[0];                 // bottom
+    out[3] = vals.size() >= 4 ? vals[3] : vals[1];                 // left
+    return true;
+}
+
+// Try to interpret a shorthand token as a color: hex, rgb(), or a known
+// named color. Returns false for anything else (lengths, keywords).
+bool StyleResolver::try_color_token(std::string_view tok, Color& out) const {
+    if (tok.empty()) return false;
+    
+    if (tok[0] == '#') {
+        if (tok.size() != 4 && tok.size() != 5 && tok.size() != 7 && tok.size() != 9) {
+            return false;
+        }
+        for (std::size_t i = 1; i < tok.size(); ++i) {
+            if (!std::isxdigit(static_cast<unsigned char>(tok[i]))) return false;
+        }
+        out = resolve_color(std::string(tok));
+        return true;
+    }
+    
+    if (tok.rfind("rgb", 0) == 0 || tok.rfind("rgba", 0) == 0) {
+        out = resolve_color(std::string(tok));
+        return true;
+    }
+    
+    static const std::vector<std::string> kNamedColors = {
+        "transparent", "black", "white", "red", "green", "blue", "gray", "grey"
+    };
+    std::string lower(tok);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const auto& name : kNamedColors) {
+        if (lower == name) {
+            out = resolve_color(lower);
+            return true;
+        }
+    }
+    return false;
 }
 
 ComputedStyle StyleResolver::initial_style() const {

@@ -98,6 +98,106 @@ void test_font_face() {
     std::cout << "  PASSED" << std::endl;
 }
 
+static const resolver::StyledNode* find_styled(
+    const resolver::StyledNode* n, const hound::dom::Node* target) {
+    if (!n) return nullptr;
+    if (n->dom_node == target) return n;
+    for (const auto& c : n->children) {
+        if (auto r = find_styled(c.get(), target)) return r;
+    }
+    return nullptr;
+}
+
+// Cascade ordering, combinator matching, inheritance isolation, and
+// shorthand expansion — the resolver behaviors the browser bridge depends on.
+void test_cascade_and_matching() {
+    std::cout << "Testing cascade, matching and inheritance..." << std::endl;
+    
+    using namespace hound;
+    auto doc = dom::make_document_ptr();
+    auto html = dom::make_element_ptr("html");
+    auto body = dom::make_element_ptr("body");
+    auto div = dom::make_element_ptr("div");
+    div->attributes.push_back({"class", "card"});
+    auto span = dom::make_element_ptr("span");
+    auto p_out = dom::make_element_ptr("p");  // NOT inside div
+    auto p_in = dom::make_element_ptr("p");   // inside div
+    
+    // Capture raw pointers before the unique_ptrs are moved into parents;
+    // the pointed-to Node objects keep their addresses.
+    dom::Node* n_html = html.get();
+    dom::Node* n_body = body.get();
+    dom::Node* n_div = div.get();
+    dom::Node* n_span = span.get();
+    dom::Node* n_pout = p_out.get();
+    dom::Node* n_pin = p_in.get();
+    
+    // Build bottom-up so each node is moved into its parent exactly once.
+    div->children.push_back(std::move(p_in));
+    div->children.push_back(std::move(span));
+    body->children.push_back(std::move(div));
+    body->children.push_back(std::move(p_out));
+    html->children.push_back(std::move(body));
+    doc->children.push_back(std::move(html));
+    
+    n_html->parent = doc.get();
+    n_body->parent = n_html;
+    n_div->parent = n_body;
+    n_pout->parent = n_body;
+    n_pin->parent = n_div;
+    n_span->parent = n_div;
+    
+    const char* css = R"CSS(
+        body { color: rgb(10, 20, 30); }
+        div span { color: red; }
+        div > p { font-weight: bold; }
+        .card { border: 2px solid blue; margin: 0 auto; }
+        p { color: green !important; }
+    )CSS";
+    
+    parser::Parser p(css, "test://");
+    auto parsed = p.parse();
+    assert(parsed.errors.empty());
+    
+    resolver::ResolverConfig config;
+    resolver::StyleResolver resolver(config);
+    auto styled = resolver.resolve(doc.get(), {parsed.stylesheet}, "test://");
+    
+    const auto* s_body = find_styled(styled.root.get(), n_body);
+    const auto* s_div = find_styled(styled.root.get(), n_div);
+    const auto* s_span = find_styled(styled.root.get(), n_span);
+    const auto* s_pout = find_styled(styled.root.get(), n_pout);
+    const auto* s_pin = find_styled(styled.root.get(), n_pin);
+    assert(s_body && s_div && s_span && s_pout && s_pin);
+    
+    // body sets the color; div inherits it
+    assert(s_body->style.color.r == 10 && s_body->style.color.g == 20 &&
+           s_body->style.color.b == 30);
+    assert(s_div->style.color.r == 10);
+    // `div span` descendant match: the span inside div gets red
+    assert(s_span->style.color.r == 255 && s_span->style.color.g == 0);
+    // `div > p` child match: only the p inside div gets bold
+    assert(s_pin->style.font_weight == FontWeight::Bold);
+    assert(s_pout->style.font_weight == FontWeight::Normal);
+    // `p { color: green !important }` wins over the other color rules
+    assert(s_pout->style.color.g == 128);
+    assert(s_pin->style.color.g == 128);
+    // border shorthand: `border: 2px solid blue`
+    assert(s_div->style.border_width[0].value == 2);
+    assert(s_div->style.border_style[0] == BorderStyle::Solid);
+    assert(s_div->style.border_color[0].b == 255);
+    // `margin: 0 auto` -> top 0px, right auto
+    assert(s_div->style.margin[0].unit == LengthUnit::Px &&
+           s_div->style.margin[0].value == 0);
+    assert(s_div->style.margin[1].unit == LengthUnit::Auto);
+    // Non-inherited properties must NOT leak from div to its children
+    assert(s_span->style.border_width[0].value == 0);
+    assert(s_span->style.border_style[0] == BorderStyle::None);
+    assert(!s_span->style.background_color.has_value());
+    
+    std::cout << "  PASSED" << std::endl;
+}
+
 void test_resolver() {
     std::cout << "Testing style resolver..." << std::endl;
     
@@ -188,6 +288,7 @@ int main() {
     test_media_query();
     test_font_face();
     test_specificity();
+    test_cascade_and_matching();
     test_resolver();
     
     std::cout << std::endl << "=== ALL TESTS PASSED ===" << std::endl;

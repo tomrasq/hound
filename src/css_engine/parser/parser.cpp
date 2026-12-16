@@ -205,10 +205,12 @@ std::vector<Selector> Parser::parse_selector_list() {
 Selector Parser::parse_selector() {
     Selector selector;
     std::vector<SelectorComponent> components;
+    bool carry_space = false;  // whitespace consumed inside the last component
     
     while (true) {
         // Consume trivia, remembering whether whitespace separated components
-        bool had_space = false;
+        bool had_space = carry_space;
+        carry_space = false;
         while (current_.type == TokenType::Whitespace || current_.type == TokenType::Comment) {
             had_space = had_space || current_.type == TokenType::Whitespace;
             advance();
@@ -245,6 +247,9 @@ Selector Parser::parse_selector() {
         for (auto& c : comps) {
             components.push_back(std::move(c));
         }
+        // The component chain may have eaten the separating whitespace; carry
+        // that knowledge into the next iteration's combinator detection.
+        carry_space = compound_trailing_space_;
         // Guarantee progress on malformed input
         if (comps.empty() && tokenizer_.position() == pos_before &&
             current_.type != TokenType::Eof) {
@@ -258,6 +263,7 @@ Selector Parser::parse_selector() {
 
 std::vector<SelectorComponent> Parser::parse_selector_component() {
     std::vector<SelectorComponent> comps;
+    compound_trailing_space_ = false;
     
     skip_trivia();
     
@@ -298,7 +304,11 @@ std::vector<SelectorComponent> Parser::parse_selector_component() {
     
     // Chain simple selectors: .class #id :pseudo [attr] ::pseudo-element
     while (true) {
-        skip_trivia();
+        bool saw_space = false;
+        while (current_.type == TokenType::Whitespace || current_.type == TokenType::Comment) {
+            saw_space = saw_space || current_.type == TokenType::Whitespace;
+            advance();
+        }
         SelectorComponent comp;
         bool have_comp = false;
         
@@ -384,7 +394,10 @@ std::vector<SelectorComponent> Parser::parse_selector_component() {
             have_comp = true;
         } else {
             // Not a simple-selector continuation: leave the token for the
-            // caller (stop tokens and combinators are handled there).
+            // caller (stop tokens and combinators are handled there). If we
+            // just consumed whitespace, the next compound is separated by a
+            // descendant combinator — report it upward.
+            compound_trailing_space_ = saw_space;
             break;
         }
         

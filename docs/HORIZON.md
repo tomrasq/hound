@@ -58,9 +58,13 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [x] A.1 Re-apply lost hardening: fetch body cap (~10 MB), image decode cap
   (4096²), file-read caps, URL/href length caps, `operator new` guard +
   terminate handler with backtrace.
-- [ ] A.2 Retire `src/css/`: wire `css_engine` + resolver into `browser/` and
+- [x] A.2 Retire `src/css/`: wire `css_engine` + resolver into `browser/` and
   `layout/`; keep rightmost-selector indexing for large sites; delete the old
-  engine. One CSS truth.
+  engine. One CSS truth. *(Done: `layout::build` now parses via `css_engine`,
+  resolves via the resolver, and bridges to the layout DTO. The legacy engine's
+  parser/matcher/`StyleIndex` are deleted; `src/css/` remains only as the
+  transitional style DTO + border helpers. Resolver gained rightmost-key
+  indexing, combinator-aware matching, correct inheritance, and shorthands.)*
 - [ ] A.3 Test infrastructure for `css_engine`: fuzz/property tests,
   WPT-derived fixtures, `ctest` integration.
 - [x] A.4 Docs audit: this document, plus updates to `architecture.md`,

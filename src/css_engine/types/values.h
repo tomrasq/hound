@@ -154,7 +154,7 @@ struct BorderSide {
 
 enum class BoxSizing { ContentBox, BorderBox };
 enum class Display {
-    Inline, Block, Flex, InlineFlex, Grid, InlineGrid,
+    Inline, Block, Flex, InlineFlex, InlineBlock, Grid, InlineGrid,
     Table, InlineTable, TableRow, TableCell, TableCaption,
     TableColumnGroup, TableColumn, TableHeaderGroup, TableFooterGroup, TableRowGroup,
     FlowRoot, ListItem, RunIn, Contents, None
@@ -177,7 +177,14 @@ enum class AlignSelf { Auto, FlexStart, FlexEnd, Center, Baseline, Stretch };
 // --- Text -------------------------------------------------------------------
 
 enum class TextAlign { Left, Right, Center, Justify, Start, End, MatchParent };
-enum class TextDecorationLine { None, Underline, Overline, LineThrough, Blink };
+// Bit flags: a declaration may combine several lines ("underline line-through")
+enum class TextDecorationLine {
+    None = 0,
+    Underline = 1,
+    Overline = 2,
+    LineThrough = 4,
+    Blink = 8
+};
 enum class TextDecorationStyle { Solid, Double, Dotted, Dashed, Wavy };
 enum class TextTransform { None, Capitalize, Uppercase, Lowercase, FullWidth, FullSizeKana };
 enum class WhiteSpace { Normal, Pre, PreWrap, PreLine, BreakSpaces, Nowrap };

@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cctype>
 #include <string_view>
+#include <unordered_map>
 
 #include "css/simple_css.h"
+#include "css_engine/parser/parser.h"
+#include "css_engine/resolver/resolver.h"
 
 namespace hound::layout {
 namespace {
@@ -81,7 +84,8 @@ void collect_title(const dom::Node& node, std::string& title, bool in_title) {
   }
 }
 
-void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
+// Collect the raw CSS text of every <style> element, in document order.
+void collect_style_texts(const dom::Node& node, std::vector<std::string>& out) {
   if (node.type == dom::NodeType::Element && node.name == "style") {
     std::string css_text;
     for (const auto& child : node.children) {
@@ -89,11 +93,12 @@ void collect_style_rules(const dom::Node& node, std::vector<css::Rule>& rules) {
         css_text += child->text;
       }
     }
-    auto parsed = css::parse_stylesheet(css_text);
-    rules.insert(rules.end(), parsed.begin(), parsed.end());
+    if (!css_text.empty()) {
+      out.push_back(std::move(css_text));
+    }
   }
   for (const auto& child : node.children) {
-    collect_style_rules(*child, rules);
+    collect_style_texts(*child, out);
   }
 }
 
@@ -593,11 +598,231 @@ struct BuildState {
   Box* current_box = nullptr;
 };
 
+// --- Bridge: css_engine resolver output -> legacy layout style DTO ----------
+//
+// Layout/paint consume css::ComputedStyle (an optional-based DTO). The
+// css_engine resolver produces resolver::ComputedStyle (always-set values
+// with sentinel units). This adapter maps between them; wherever the legacy
+// DTO used nullopt for "unspecified", the resolver's initial/sentinel values
+// map back to nullopt so tag-based defaults (resolve_display, link color,
+// list markers, hr styling) keep working exactly as before.
+
+static std::optional<gfx::Length> opt_len(const css::Length& l) {
+  if (l.unit == css::LengthUnit::Auto) return std::nullopt;
+  if (l.unit == css::LengthUnit::Percent) {
+    return gfx::Length{static_cast<double>(l.value), true, false};
+  }
+  return gfx::Length{static_cast<double>(l.value), false, false};
+}
+
+static gfx::Length len(const css::Length& l) {
+  if (auto o = opt_len(l)) return *o;
+  return gfx::Length{0.0, false, true};  // auto
+}
+
+static std::optional<gfx::Color> opt_color(const css::Color& c) {
+  // Sentinel: the resolver's initial black maps back to "unspecified" so
+  // link-blue and other tag defaults still apply.
+  if (c.a == 255 && c.r == 0 && c.g == 0 && c.b == 0) return std::nullopt;
+  return gfx::Color{c.r, c.g, c.b, c.a};
+}
+
+static std::optional<gfx::Color> color_from(const css::Color& c) {
+  return gfx::Color{c.r, c.g, c.b, c.a};
+}
+
+static css::Display display_from(css::Display d) {
+  switch (d) {
+    case css::Display::Inline:
+    case css::Display::InlineFlex:
+    case css::Display::RunIn:
+      return css::Display::Inline;
+    case css::Display::Flex:
+      return css::Display::Flex;
+    case css::Display::Grid:
+    case css::Display::InlineGrid:
+      return css::Display::Grid;
+    case css::Display::None:
+      return css::Display::None;  // resolve_display treats this as unspecified
+    default:
+      // Block-like and (unsupported) table displays
+      return css::Display::Block;
+  }
+}
+
+static int weight_from(css::FontWeight w) {
+  switch (w) {
+    case css::FontWeight::Normal: return 400;   // == W400
+    case css::FontWeight::Bold: return 700;     // == W700
+    case css::FontWeight::Bolder: return 700;
+    case css::FontWeight::Lighter: return 400;
+    case css::FontWeight::W100: return 100;
+    case css::FontWeight::W200: return 200;
+    case css::FontWeight::W300: return 300;
+    case css::FontWeight::W500: return 500;
+    case css::FontWeight::W600: return 600;
+    case css::FontWeight::W800: return 800;
+    case css::FontWeight::W900: return 900;
+  }
+  return 400;
+}
+
+static css::ListStyleType list_style_from(css::ListStyleType t) {
+  switch (t) {
+    case css::ListStyleType::None: return css::ListStyleType::None;
+    case css::ListStyleType::Circle: return css::ListStyleType::Circle;
+    case css::ListStyleType::Square: return css::ListStyleType::Square;
+    case css::ListStyleType::Decimal: return css::ListStyleType::Decimal;
+    case css::ListStyleType::Disc: return css::ListStyleType::Disc;  // mapped to nullopt below
+    default: return css::ListStyleType::Decimal;  // alpha/roman/greek: approximated
+  }
+}
+
+static css::BorderStyle border_style_from(css::BorderStyle b) {
+  switch (b) {
+    case css::BorderStyle::Solid: return css::BorderStyle::Solid;
+    case css::BorderStyle::Dashed: return css::BorderStyle::Dashed;
+    case css::BorderStyle::Dotted: return css::BorderStyle::Dotted;
+    case css::BorderStyle::Double: return css::BorderStyle::Double;
+    default: return css::BorderStyle::Solid;  // groove/ridge/inset/outset approximated
+  }
+}
+
+static css::ComputedStyle css_style_from_resolver(
+    const hound::css::resolver::ComputedStyle& s) {
+  css::ComputedStyle out;
+  
+  // Display: the legacy nullopt means "tag default"; resolver None maps to
+  // css::Display::None which resolve_display already treats as unspecified.
+  out.display = display_from(s.display);
+  
+  out.color = opt_color(s.color);
+  
+  // Font size: sentinel 16px maps back to nullopt (paint defaults to 16).
+  if (s.font_size.unit == css::LengthUnit::Px && s.font_size.value != 16.0f) {
+    out.font_size_px = static_cast<int>(s.font_size.value);
+  } else if (s.font_size.unit == css::LengthUnit::Percent) {
+    out.font_size_px = static_cast<int>(s.font_size.value / 100.0f * 16.0f);
+  }
+  out.font_weight = weight_from(s.font_weight);
+  out.font_family = s.font_family;
+  
+  // Text decoration (bit flags in the engine, bools in the DTO)
+  using TDL = css::TextDecorationLine;
+  out.text_decoration_underline =
+      (static_cast<int>(s.text_decoration_line) & static_cast<int>(TDL::Underline)) != 0;
+  out.text_decoration_line_through =
+      (static_cast<int>(s.text_decoration_line) & static_cast<int>(TDL::LineThrough)) != 0;
+  out.text_decoration_explicit = s.text_decoration_line != TDL::None;
+  
+  if (s.background_color) {
+    out.background_color = color_from(*s.background_color);
+  }
+  
+  switch (s.text_align) {
+    case css::TextAlign::Center: out.text_align = css::TextAlign::Center; break;
+    case css::TextAlign::Right:
+    case css::TextAlign::End: out.text_align = css::TextAlign::Right; break;
+    default: out.text_align = css::TextAlign::Left; break;  // Justify: not laid out yet
+  }
+  
+  // Line height: resolver keeps `Normal` as a sentinel; paint maps nullopt
+  // to the font's default.
+  if (s.line_height.unit != css::LengthUnit::Normal) {
+    out.line_height = opt_len(s.line_height);
+  }
+  
+  out.width = len(s.width);
+  out.height = len(s.height);
+  
+  // Edge order in the engine and the DTO: top, right, bottom, left
+  static const css::Side sides[4] = {css::Side::Top, css::Side::Right,
+                                     css::Side::Bottom, css::Side::Left};
+  auto set_edge = [](auto& edges, css::Side side, auto value) {
+    switch (side) {
+      case css::Side::Top: edges.top = std::move(value); break;
+      case css::Side::Right: edges.right = std::move(value); break;
+      case css::Side::Bottom: edges.bottom = std::move(value); break;
+      case css::Side::Left: edges.left = std::move(value); break;
+    }
+  };
+  
+  for (int i = 0; i < 4; ++i) {
+    set_edge(out.margin, sides[i], opt_len(s.margin[i]));
+    set_edge(out.padding, sides[i], opt_len(s.padding[i]));
+    // Border width: 0 means "unspecified" (keeps the hr hack and the
+    // uniform-shorthand fallback in css::border_width working).
+    if (s.border_width[i].unit == css::LengthUnit::Px && s.border_width[i].value > 0) {
+      set_edge(out.border_widths, sides[i],
+               gfx::Length{static_cast<double>(s.border_width[i].value), false, false});
+    }
+    if (s.border_style[i] != css::BorderStyle::None &&
+        s.border_style[i] != css::BorderStyle::Hidden) {
+      set_edge(out.border_styles, sides[i], border_style_from(s.border_style[i]));
+    }
+    set_edge(out.border_colors, sides[i], color_from(s.border_color[i]));
+  }
+  
+  // List markers: the resolver's initial Disc maps back to nullopt so the
+  // layout's <ol>-vs-<ul> fallback still fires.
+  auto lst = list_style_from(s.list_style_type);
+  if (lst != css::ListStyleType::Disc) {
+    out.list_style_type = lst;
+  }
+  
+  // Flexbox
+  out.flex_direction = (s.flex_direction == css::FlexDirection::Column ||
+                        s.flex_direction == css::FlexDirection::ColumnReverse)
+                           ? css::FlexDirection::Column
+                           : css::FlexDirection::Row;
+  switch (s.justify_content) {
+    case css::JustifyContent::Center: out.justify_content = css::JustifyContent::Center; break;
+    case css::JustifyContent::FlexEnd: out.justify_content = css::JustifyContent::FlexEnd; break;
+    case css::JustifyContent::SpaceBetween: out.justify_content = css::JustifyContent::SpaceBetween; break;
+    case css::JustifyContent::SpaceAround: out.justify_content = css::JustifyContent::SpaceAround; break;
+    default: out.justify_content = css::JustifyContent::FlexStart; break;
+  }
+  switch (s.align_items) {
+    case css::AlignItems::FlexStart: out.align_items = css::AlignItems::FlexStart; break;
+    case css::AlignItems::Center: out.align_items = css::AlignItems::Center; break;
+    case css::AlignItems::FlexEnd: out.align_items = css::AlignItems::FlexEnd; break;
+    default: out.align_items = css::AlignItems::Stretch; break;
+  }
+  if (s.row_gap.unit == css::LengthUnit::Px && s.row_gap.value > 0) {
+    out.row_gap = gfx::Length{static_cast<double>(s.row_gap.value), false, false};
+  }
+  if (s.column_gap.unit == css::LengthUnit::Px && s.column_gap.value > 0) {
+    out.column_gap = gfx::Length{static_cast<double>(s.column_gap.value), false, false};
+  }
+  out.flex_grow = s.flex_grow;
+  
+  out.float_ = (s.float_ == css::Float::Left) ? css::Float::Left
+              : (s.float_ == css::Float::Right) ? css::Float::Right
+              : css::Float::None;
+  
+  return out;
+}
+
+// Index computed styles by DOM node from the resolved styled tree.
+void collect_resolved_styles(
+    const hound::css::resolver::StyledNode* node,
+    std::unordered_map<const dom::Node*,
+                       const hound::css::resolver::ComputedStyle*>& out) {
+  if (!node) return;
+  if (node->dom_node && node->pseudo_type.empty()) {
+    out[node->dom_node] = &node->style;
+  }
+  for (const auto& child : node->children) {
+    collect_resolved_styles(child.get(), out);
+  }
+}
+
 // Style pass: walk the DOM tree, compute each element's style, and build the
 // styled box tree. No geometry is computed here — content_box and line_boxes
 // are left empty; layout_box() fills them in pass 2.
 void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& state,
-                 const css::StyleIndex& styles) {
+                 const std::unordered_map<const dom::Node*,
+                                          const hound::css::resolver::ComputedStyle*>& style_map) {
   if (node.type == dom::NodeType::Text) {
     // Text becomes an anonymous inline box carrying the current style + href.
     auto tb = std::make_shared<Box>();
@@ -618,9 +843,12 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
     return;
   }
 
-  const css::ComputedStyle computed = (node.type == dom::NodeType::Element)
-                                          ? styles.compute(node, &state.style)
-                                          : css::ComputedStyle{};
+  css::ComputedStyle computed;
+  if (node.type == dom::NodeType::Element) {
+    if (auto it = style_map.find(&node); it != style_map.end()) {
+      computed = css_style_from_resolver(*it->second);
+    }
+  }
   const BoxDisplay box_display = (node.type == dom::NodeType::Element)
                                      ? resolve_display(computed, node.name)
                                      : BoxDisplay::Block;
@@ -706,7 +934,7 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
   local.current_box = state.current_box;
 
   for (const auto& child : node.children) {
-    build_boxes(*child, layout, local, styles);
+    build_boxes(*child, layout, local, style_map);
   }
   state.current_box = saved_box;
 }
@@ -719,19 +947,33 @@ DocumentLayout build(const dom::Node& document,
   collect_title(document, layout.title, false);
   layout.title = collapse_whitespace(layout.title);
 
-  std::vector<css::Rule> rules;
-  collect_style_rules(document, rules);
-  // External stylesheets cascade after inline <style> blocks but before
-  // inline style attributes (which are applied in compute_style).
-  for (const auto& css_text : extra_css) {
-    auto parsed = css::parse_stylesheet(css_text);
-    rules.insert(rules.end(), parsed.begin(), parsed.end());
+  // Collect CSS text: inline <style> blocks first, then external stylesheets.
+  std::vector<std::string> css_texts;
+  collect_style_texts(document, css_texts);
+  css_texts.insert(css_texts.end(), extra_css.begin(), extra_css.end());
+
+  // Parse with the strict css_engine tokenizer/parser.
+  std::vector<hound::css::Stylesheet> sheets;
+  sheets.reserve(css_texts.size());
+  for (const auto& css_text : css_texts) {
+    hound::css::parser::Parser parser(css_text, "document://");
+    sheets.push_back(parser.parse().stylesheet);
   }
 
-  const css::StyleIndex styles(rules);
+  // Cascade + inheritance via the css_engine resolver. The resolver only
+  // reads the DOM, so the const-cast is safe.
+  hound::css::resolver::ResolverConfig config;
+  hound::css::resolver::StyleResolver resolver(config);
+  auto styled = resolver.resolve(const_cast<dom::Node*>(&document), sheets, "");
+
+  // Index computed styles by DOM node for the box-building pass.
+  std::unordered_map<const dom::Node*,
+                     const hound::css::resolver::ComputedStyle*> style_map;
+  collect_resolved_styles(styled.root.get(), style_map);
+
   BuildState state;
   state.current_box = &layout.root;
-  build_boxes(document, layout, state, styles);
+  build_boxes(document, layout, state, style_map);
 
   return layout;
 }
