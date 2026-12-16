@@ -438,6 +438,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     int cursor_y = content_y;
     int prev_margin_bottom = 0;
     bool first = true;
+    int last_block_child_mb = 0;
     std::vector<FlowSegment> group;
 
     auto flush_group = [&]() {
@@ -507,15 +508,65 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
                 resolve_side(child->style.margin.bottom, content_w, 0)};
         continue;
       }
+
       const int child_mt = resolve_side(child->style.margin.top, content_w, 0);
-      const int gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
+      const int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
+      const int child_ml = resolve_side(child->style.margin.left, content_w, 0);
+      const int child_mr = resolve_side(child->style.margin.right, content_w, 0);
+
+      // Auto horizontal margins for centering (margin: auto)
+      bool ml_auto = child->style.margin.left && child->style.margin.left->is_auto;
+      bool mr_auto = child->style.margin.right && child->style.margin.right->is_auto;
+
+      // Parent-first-child margin collapse: first block child's top margin
+      // collapses with parent's top margin when parent has no padding-top,
+      // border-top, or inline content before this child.
+      int gap;
+      if (first && resolve_side(box.style.padding.top, content_w, 0) == 0 &&
+          resolve_side(box.style.border_width, content_w, 0) == 0) {
+        int box_mt = resolve_side(box.style.margin.top, content_w, 0);
+        gap = std::max(child_mt, box_mt) - box_mt;
+      } else {
+        gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
+      }
+
       layout_box(*child, content_w, content_x, cursor_y + gap, metrics, -1);
-      prev_margin_bottom = resolve_side(child->style.margin.bottom, content_w, 0);
+
+      // Auto horizontal margins: center the child within parent's content area
+      if (ml_auto && mr_auto) {
+        int available_width = content_w - child->content_box.w;
+        child->content_box.x = content_x + available_width / 2;
+      } else if (ml_auto) {
+        child->content_box.x = content_x;
+      } else if (mr_auto) {
+        child->content_box.x = content_x + content_w - child->content_box.w - child_mr;
+      }
+
+      // Recompute derived rects after potential repositioning
+      int child_pl = resolve_side(child->style.padding.left, content_w, 0);
+      int child_bw = resolve_side(child->style.border_width, content_w, 0);
+      child->padding_box.x = child->content_box.x - child_pl;
+      child->border_box.x = child->padding_box.x - child_bw;
+      child->margin_box.x = child->border_box.x - child_ml;
+
+      prev_margin_bottom = child_mb;
+      last_block_child_mb = child_mb;
       cursor_y = child->content_box.y + child->content_box.h;
       first = false;
     }
     flush_group();
     content_h = cursor_y - content_y;
+
+    // Last-child margin collapse: last block child's bottom margin collapses
+    // with parent's bottom margin when parent has no padding-bottom/border-bottom
+    if (!first) {
+      int box_mb = resolve_side(box.style.margin.bottom, content_w, 0);
+      int box_pb = resolve_side(box.style.padding.bottom, content_w, 0);
+      int box_bw = resolve_side(box.style.border_width, content_w, 0);
+      if (box_pb == 0 && box_bw == 0) {
+        content_h += std::max(last_block_child_mb - box_mb, 0);
+      }
+    }
   }
   if (!box.style.height.is_auto) {
     if (!box.style.height.percent) {
