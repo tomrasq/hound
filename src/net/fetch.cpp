@@ -9,9 +9,14 @@
 namespace hound::net {
 namespace {
 
+// Upper bound on a single fetched body so a runaway response can't exhaust
+// memory (~10MB, enough for HTML/CSS/small resources).
+constexpr std::size_t kMaxFetchBytes = 10 * 1024 * 1024;
+
 size_t write_body(char* ptr, size_t size, size_t nmemb, void* userdata) {
   const size_t total = size * nmemb;
   auto* out = static_cast<std::string*>(userdata);
+  if (out->size() + total > kMaxFetchBytes) return 0; // abort: too large
   out->append(ptr, total);
   return total;
 }
