@@ -639,15 +639,15 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
     if (node.name == "a") {
       // Link default decoration is applied at paint time so an author's
       // explicit `text-decoration: none` can cancel it.
+      // Use string_view to avoid copying the full attribute before capping —
+      // a huge href would otherwise throw bad_alloc during the copy.
+      constexpr std::size_t kMaxHrefLength = 16 * 1024;
       if (const auto* href = dom::find_attr(node, "href")) {
-        // Cap href length so a corrupt or malicious attribute value can't
-        // make us allocate gigabytes for a single link.
-        constexpr std::size_t kMaxHrefLength = 16 * 1024;
-        std::string capped = *href;
-        if (capped.size() > kMaxHrefLength) {
-          capped.resize(kMaxHrefLength);
+        std::string_view href_view = *href;
+        if (href_view.size() > kMaxHrefLength) {
+          href_view = href_view.substr(0, kMaxHrefLength);
         }
-        box->href = std::move(capped);
+        box->href = std::string(href_view);
         local.href = box->href;  // text inside this link carries the href
       }
     }

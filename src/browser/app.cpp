@@ -251,6 +251,10 @@ std::string lower_ascii(std::string_view s) {
   return out;
 }
 
+// Cap on attribute lengths when scanning <link> tags, so a corrupt or
+// malicious DOM can't make us allocate gigabytes for a single attribute copy.
+constexpr std::size_t kMaxLinkAttrLength = 64 * 1024;
+
 // Collect external stylesheet URLs from <link rel="stylesheet" href="...">.
 // Skip disabled, non-screen and alternate theme sheets; fetching every colour
 // variant on sites like GitHub wastes seconds and makes the last variant win.
@@ -263,7 +267,11 @@ void collect_stylesheet_refs(const hound::dom::Node& node,
     const auto* theme = hound::dom::find_attr(node, "data-color-theme");
     bool skip = false;
     if (media) {
-      std::string m = *media;
+      std::string_view media_view = *media;
+      if (media_view.size() > kMaxLinkAttrLength) {
+        media_view = media_view.substr(0, kMaxLinkAttrLength);
+      }
+      std::string m(media_view);
       std::transform(m.begin(), m.end(), m.begin(),
                      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       if (m.find("print") != std::string::npos || m.find("speech") != std::string::npos) skip = true;
@@ -272,14 +280,24 @@ void collect_stylesheet_refs(const hound::dom::Node& node,
     if (hound::dom::find_attr(node, "disabled")) skip = true;
 
     if (!skip && rel && href) {
-      std::string r = *rel;
+      std::string_view rel_view = *rel;
+      if (rel_view.size() > kMaxLinkAttrLength) {
+        rel_view = rel_view.substr(0, kMaxLinkAttrLength);
+      }
+      std::string r(rel_view);
       std::transform(r.begin(), r.end(), r.begin(),
                      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-      std::string h = lower_ascii(*href);
+
+      std::string_view href_view = *href;
+      if (href_view.size() > kMaxLinkAttrLength) {
+        href_view = href_view.substr(0, kMaxLinkAttrLength);
+      }
+      std::string h = lower_ascii(href_view);
       // hound uses a light theme; alternate dark/contrast sheets would
       // override the active one and cost extra network time.
       if (h.find("dark") != std::string::npos || h.find("high_contrast") != std::string::npos) skip = true;
-      if (!skip && r.find("stylesheet") != std::string::npos && !href->empty()) refs.push_back(*href);
+      if (!skip && r.find("stylesheet") != std::string::npos && !href_view.empty())
+        refs.push_back(std::string(href_view));
     }
   }
   for (const auto& child : node.children) collect_stylesheet_refs(*child, refs);
@@ -618,6 +636,7 @@ int run() {
   state = navigate(std::move(state), state.current_url, false);
 
   while (state.running) {
+    try {
     while (auto event = platform->poll_event()) {
       // Clipboard shortcuts handled here (need platform access).
       if (const auto* key = std::get_if<platform::KeyDown>(&*event)) {
@@ -659,6 +678,13 @@ int run() {
     clamp_scroll(state, max_scroll);
 
     render(*platform, state);
+    } catch (const std::bad_alloc& e) {
+      std::cerr << "hound: caught std::bad_alloc in event loop (url=" << state.current_url
+                << ", what=" << e.what() << ")\n";
+      print_backtrace();
+      state.running = false;
+      continue;
+    }
     platform->wait_event_timeout(16);
   }
 
