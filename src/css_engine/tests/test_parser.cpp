@@ -198,6 +198,63 @@ void test_cascade_and_matching() {
     std::cout << "  PASSED" << std::endl;
 }
 
+// Regression: real-world CSS (e.g. duckduckgo.com) contains values like
+// `z-index: calc(...)`, `var(--x)`, and malformed colors that made the
+// resolver throw std::invalid_argument from std::stof/std::stoi, terminating
+// the page. These must be skipped/fallen back, never crash.
+void test_hostile_css() {
+    std::cout << "Testing hostile/malformed CSS does not crash..." << std::endl;
+    
+    using namespace hound;
+    auto doc = dom::make_document_ptr();
+    auto html = dom::make_element_ptr("html");
+    auto body = dom::make_element_ptr("body");
+    auto div = dom::make_element_ptr("div");
+    dom::Node* n_div = div.get();
+    
+    div->parent = body.get();
+    body->parent = html.get();
+    html->parent = doc.get();
+    body->children.push_back(std::move(div));
+    html->children.push_back(std::move(body));
+    doc->children.push_back(std::move(html));
+    
+    const char* css = R"CSS(
+        div {
+            z-index: calc(2 + 1);
+            z-index: var(--stack);
+            color: #ggg;
+            color: rgb(255, 0);
+            background-color: #12g456;
+            width: 100%;
+            margin: 0 auto;
+            border: 2px solid blue;
+        }
+    )CSS";
+    
+    parser::Parser p(css, "test://");
+    auto parsed = p.parse();
+    
+    resolver::ResolverConfig config;
+    resolver::StyleResolver resolver(config);
+    // Must complete without throwing, even with the malformed values above.
+    auto styled = resolver.resolve(doc.get(), {parsed.stylesheet}, "test://");
+    
+    const auto* s_div = find_styled(styled.root.get(), n_div);
+    assert(s_div != nullptr);
+    // Hostile z-index values are ignored -> default 0, not a crash/garbage.
+    assert(s_div->style.z_index == 0);
+    // `#ggg` / `#12g456` are invalid -> fall back to black, no throw.
+    assert(s_div->style.color.r == 0 && s_div->style.color.g == 0 &&
+           s_div->style.color.b == 0);
+    // The well-formed declarations in the same block still apply.
+    assert(s_div->style.width.unit == LengthUnit::Percent &&
+           s_div->style.width.value == 100);
+    assert(s_div->style.border_width[0].value == 2);
+    
+    std::cout << "  PASSED" << std::endl;
+}
+
 void test_resolver() {
     std::cout << "Testing style resolver..." << std::endl;
     
@@ -289,6 +346,7 @@ int main() {
     test_font_face();
     test_specificity();
     test_cascade_and_matching();
+    test_hostile_css();
     test_resolver();
     
     std::cout << std::endl << "=== ALL TESTS PASSED ===" << std::endl;

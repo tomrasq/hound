@@ -11,6 +11,50 @@
 
 namespace hound::css::resolver {
 
+namespace {
+
+// Parse an unsigned hexadecimal string (no '#'). Returns false if any
+// character is not a hex digit. Never throws — real-world CSS contains
+// malformed colors that must not take down the page.
+bool hex_value(std::string_view s, int& out) {
+    if (s.empty()) return false;
+    int val = 0;
+    for (char c : s) {
+        int d;
+        if (c >= '0' && c <= '9')      d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        val = val * 16 + d;
+    }
+    out = val;
+    return true;
+}
+
+// Parse a leading floating-point number. Returns false if there is no
+// numeric prefix (e.g. "calc(...)", "var(--x)", ""). Never throws.
+bool float_value(std::string_view s, float& out) {
+    if (s.empty()) return false;
+    try {
+        std::size_t pos = 0;
+        float v = std::stof(std::string(s), &pos);
+        if (pos == 0) return false;  // nothing consumed
+        out = v;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Clamp a float into [0,255] for a color byte. NaN-safe.
+uint8_t clamp_byte(float v) {
+    if (!(v > 0.0f)) return 0;   // catches NaN and negatives
+    if (v > 255.0f) return 255;
+    return static_cast<uint8_t>(static_cast<int>(v + 0.5f));
+}
+
+} // namespace
+
 StyleResolver::StyleResolver(const ResolverConfig& config) : config_(config) {
     // Parse default UA stylesheet
     if (!config_.ua_stylesheet.empty()) {
@@ -422,8 +466,13 @@ void StyleResolver::apply_declarations(ComputedStyle& style, const std::vector<M
         for (const auto& mr : matched) {
             for (const auto& decl : mr.rule->declarations) {
                 if (decl.important != (important_pass == 1)) continue;
-                apply_property(style, decl.property, decl.value,
-                               decl.important || mr.important, parent_style, is_root);
+                // Defense in depth: a single malformed declaration must never
+                // crash the page. Skip it and keep cascading the rest.
+                try {
+                    apply_property(style, decl.property, decl.value,
+                                   decl.important || mr.important, parent_style, is_root);
+                } catch (const std::exception&) {
+                }
             }
         }
     }
@@ -787,8 +836,13 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
     else if (prop == "z-index") {
         if (std::holds_alternative<float>(value)) style.z_index = std::get<float>(value);
         else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v != "auto") style.z_index = std::stof(v);
+            const std::string& v = std::get<std::string>(value);
+            // "auto", calc(...), var(...) etc. are not plain numbers — keep
+            // the current value instead of throwing on a bad conversion.
+            if (v != "auto") {
+                float z = 0;
+                if (float_value(v, z)) style.z_index = z;
+            }
         }
     }
     else if (prop == "float") {
@@ -1160,70 +1214,80 @@ float StyleResolver::resolve_font_size(const Length& len, float parent_font_size
 }
 
 Color StyleResolver::resolve_color(const std::string& color_str) const {
-    // Simplified color parsing
+    // Exception-safe, UB-safe color parsing. Malformed input falls back to
+    // black rather than throwing or reading out of bounds.
     std::string s = color_str;
-    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    {
+        auto b = s.find_first_not_of(" \t\r\n");
+        auto e = s.find_last_not_of(" \t\r\n");
+        s = (b == std::string::npos) ? std::string() : s.substr(b, e - b + 1);
+    }
     
     if (s == "transparent") return Color::transparent();
-    if (s == "black") return Color::rgb(0,0,0);
-    if (s == "white") return Color::rgb(255,255,255);
-    if (s == "red") return Color::rgb(255,0,0);
-    if (s == "green") return Color::rgb(0,128,0);
-    if (s == "blue") return Color::rgb(0,0,255);
-    if (s == "gray" || s == "grey") return Color::rgb(128,128,128);
+    if (s == "black") return Color::rgb(0, 0, 0);
+    if (s == "white") return Color::rgb(255, 255, 255);
+    if (s == "red") return Color::rgb(255, 0, 0);
+    if (s == "green") return Color::rgb(0, 128, 0);
+    if (s == "blue") return Color::rgb(0, 0, 255);
+    if (s == "gray" || s == "grey") return Color::rgb(128, 128, 128);
     
-    if (s[0] == '#') {
-        if (s.size() == 4 || s.size() == 5) {  // #RGB or #RGBA
-            int r = std::stoi(s.substr(1,1), nullptr, 16) * 17;
-            int g = std::stoi(s.substr(2,1), nullptr, 16) * 17;
-            int b = std::stoi(s.substr(3,1), nullptr, 16) * 17;
-            int a = 255;
-            if (s.size() == 5) a = std::stoi(s.substr(4,1), nullptr, 16) * 17;
-            return Color::rgba(r, g, b, a);
+    if (!s.empty() && s[0] == '#') {
+        std::string_view hex(s.substr(1));
+        int r = 0, g = 0, b = 0, a = 255;
+        if (hex.size() == 3 || hex.size() == 4) {  // #RGB / #RGBA
+            bool ok = hex_value(hex.substr(0, 1), r) &&
+                      hex_value(hex.substr(1, 1), g) &&
+                      hex_value(hex.substr(2, 1), b);
+            if (ok && hex.size() == 4) ok = hex_value(hex.substr(3, 1), a);
+            if (ok) return Color::rgba(r * 17, g * 17, b * 17, a * 17);
+        } else if (hex.size() == 6 || hex.size() == 8) {  // #RRGGBB / #RRGGBBAA
+            bool ok = hex_value(hex.substr(0, 2), r) &&
+                      hex_value(hex.substr(2, 2), g) &&
+                      hex_value(hex.substr(4, 2), b);
+            if (ok && hex.size() == 8) ok = hex_value(hex.substr(6, 2), a);
+            if (ok) return Color::rgba(r, g, b, a);
         }
-        if (s.size() == 7 || s.size() == 9) {  // #RRGGBB or #RRGGBBAA
-            int r = std::stoi(s.substr(1,2), nullptr, 16);
-            int g = std::stoi(s.substr(3,2), nullptr, 16);
-            int b = std::stoi(s.substr(5,2), nullptr, 16);
-            int a = 255;
-            if (s.size() == 9) a = std::stoi(s.substr(7,2), nullptr, 16);
-            return Color::rgba(r, g, b, a);
-        }
+        return Color::rgb(0, 0, 0);  // invalid hex
     }
     
     if (s.rfind("rgb", 0) == 0) {
-        // rgb(r, g, b) or rgba(r, g, b, a)
-        size_t start = s.find('(');
-        size_t end = s.find(')');
-        if (start != std::string::npos && end != std::string::npos) {
-            std::string vals = s.substr(start + 1, end - start - 1);
-            std::istringstream iss(vals);
-            std::string token;
-            int r=0, g=0, b=0, a=255;
-            int i = 0;
-            while (std::getline(iss, token, ',')) {
-                token.erase(0, token.find_first_not_of(" \t"));
-                token.erase(token.find_last_not_of(" \t") + 1);
-                if (token.back() == '%') {
-                    int pct = std::stoi(token.substr(0, token.size()-1));
-                    int val = pct * 255 / 100;
-                    if (i == 0) r = val;
-                    else if (i == 1) g = val;
-                    else if (i == 2) b = val;
-                } else {
-                    int val = std::stoi(token);
-                    if (i == 0) r = val;
-                    else if (i == 1) g = val;
-                    else if (i == 2) b = val;
-                    else if (i == 3) a = static_cast<int>(std::stof(token) * 255);
+        // rgb()/rgba() with comma and/or space separated components;
+        // each may be a number or a percentage. Alpha is 0..1.
+        auto open = s.find('(');
+        auto close = s.rfind(')');
+        if (open != std::string::npos && close != std::string::npos && close > open + 1) {
+            std::string vals = s.substr(open + 1, close - open - 1);
+            float comps[4] = {0, 0, 0, 1};
+            int count = 0;
+            std::size_t i = 0;
+            while (i < vals.size() && count < 4) {
+                while (i < vals.size() && (vals[i] == ' ' || vals[i] == '\t' || vals[i] == ',')) ++i;
+                std::size_t start = i;
+                while (i < vals.size() && vals[i] != ',' && vals[i] != ' ' && vals[i] != '\t') ++i;
+                if (i == start) break;
+                std::string tok = vals.substr(start, i - start);
+                float v = 0;
+                if (tok.back() == '%') {
+                    float pct = 0;
+                    if (float_value(tok.substr(0, tok.size() - 1), pct)) {
+                        v = pct * 255.0f / 100.0f;
+                    }
+                } else if (!float_value(tok, v)) {
+                    v = 0;
                 }
-                i++;
+                comps[count++] = v;
             }
-            return Color::rgba(r, g, b, a);
+            if (count >= 3) {
+                uint8_t a = (count >= 4) ? clamp_byte(comps[3] * 255.0f) : 255;
+                return Color::rgba(clamp_byte(comps[0]), clamp_byte(comps[1]),
+                                   clamp_byte(comps[2]), a);
+            }
         }
     }
     
-    return Color::rgb(0,0,0);
+    return Color::rgb(0, 0, 0);
 }
 
 std::string StyleResolver::resolve_url(std::string_view base, std::string_view ref) const {
