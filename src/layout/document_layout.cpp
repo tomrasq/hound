@@ -474,7 +474,6 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         int child_mt = resolve_side(child->style.margin.top, content_w, 0);
         int child_ml = resolve_side(child->style.margin.left, content_w, 0);
         int child_mr = resolve_side(child->style.margin.right, content_w, 0);
-        int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
         layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1);
         if (child->style.float_ == css::Float::Left) {
           // Position at left edge of content area
@@ -669,13 +668,20 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
 
 } // namespace
 
-DocumentLayout build(const dom::Node& document) {
+DocumentLayout build(const dom::Node& document,
+                     const std::vector<std::string>& extra_css) {
   DocumentLayout layout;
   collect_title(document, layout.title, false);
   layout.title = collapse_whitespace(layout.title);
 
   std::vector<css::Rule> rules;
   collect_style_rules(document, rules);
+  // External stylesheets cascade after inline <style> blocks but before
+  // inline style attributes (which are applied in compute_style).
+  for (const auto& css_text : extra_css) {
+    auto parsed = css::parse_stylesheet(css_text);
+    rules.insert(rules.end(), parsed.begin(), parsed.end());
+  }
 
   BuildState state;
   state.current_box = &layout.root;

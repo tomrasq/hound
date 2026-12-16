@@ -41,7 +41,9 @@ Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no l
 - Specificity ranking (a,b,c) + document order tie-breaking
 - Inline `style=""` attributes take highest priority
 - Inheritance of unset properties (`color`, `font-size`, `font-weight`) from parent
-- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration: underline`, `background-color`, `border-width`, `border-color`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), `font-family`, `display`
+- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`, `background`/`background-color`, `border`/`border-width`/`border-color`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
+- Color syntax: named colors, `#rgb`/`#rrggbb`/`#rgba`/`#rrggbbaa`, `rgb()`/`rgba()` (comma and space separated, percentages)
+- Selectors: tag/class/id, combined, descendant combinators, comma-separated selector lists, universal selector `*`
 - `display:none` parsed but NOT honored from author stylesheets (sites hide content behind JS)
 
 ### DOM (`src/dom/`)
@@ -83,6 +85,7 @@ Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no l
 - [ ] Flex reverse directions (`flex-direction: row-reverse`, `column-reverse`)
 - [ ] Flex baseline alignment
 - [ ] CSS Grid layout
+- [ ] `@media` queries (currently skipped entirely)
 - [ ] Tables (`<table>`, `<tr>`, `<td>`, etc.)
 - [ ] `position: absolute` / `fixed` / `relative` / `sticky`
 - [ ] `z-index` / stacking contexts

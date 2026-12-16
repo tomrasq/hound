@@ -94,6 +94,7 @@ struct DocumentLayout {
   Box root;
 };
 
-DocumentLayout build(const dom::Node& document);
+DocumentLayout build(const dom::Node& document,
+                     const std::vector<std::string>& extra_css = {});
 
 } // namespace hound::layout

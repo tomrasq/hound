@@ -70,7 +70,8 @@ void draw_text_any(platform::SdlPlatform& platform,
                    int x,
                    int y,
                    const Style& style) {
-  const text::Font* font = fonts.for_family(style.font_family);
+  const text::Font* font = fonts.for_family(style.font_family, style.font_weight,
+                                            style.font_size_px.value_or(16));
   if (font) {
     auto draw_rect = [&](const gfx::Rect& rect, gfx::Color c) { platform.fill_rect(rect, c); };
     font->draw(draw_rect, text, x, y, style.color);
@@ -220,7 +221,8 @@ std::string hit_test_box(const layout::Box& box,
                          int scroll_y,
                          int x,
                          int y) {
-  if (box.display != layout::BoxDisplay::Block) return {};
+  if (box.display == layout::BoxDisplay::None ||
+      box.display == layout::BoxDisplay::Inline) return {};
   const int ox = area.x + kContentPadding + box.content_box.x;
   const int oy = area.y + kContentPadding - scroll_y + box.content_box.y;
 
@@ -235,7 +237,8 @@ std::string hit_test_box(const layout::Box& box,
     }
   }
   for (const auto& child : box.children) {
-    if (child->display == layout::BoxDisplay::Block) {
+    if (child->display == layout::BoxDisplay::Block ||
+        child->display == layout::BoxDisplay::Flex) {
       if (auto href = hit_test_box(*child, area, scroll_y, x, y); !href.empty()) return href;
     }
   }

@@ -61,12 +61,15 @@ void parse_simple_selector(std::string_view part, SimpleSelector& out) {
       const std::size_t start = i;
       while (i < part.size() && is_selector_name_char(part[i])) ++i;
       out.class_ = lower(part.substr(start, i - start));
+    } else if (c == '*') {
+      // Universal selector: matches any tag. Leave tag empty (wildcard).
+      ++i;
     } else if (is_selector_name_char(c)) {
       const std::size_t start = i;
       while (i < part.size() && is_selector_name_char(part[i])) ++i;
       out.tag = lower(part.substr(start, i - start));
     } else {
-      // Combinator or unsupported char (>, +, ~, *, [, etc.) — consume and skip.
+      // Combinator or unsupported char (>, +, ~, [, etc.) — consume and skip.
       ++i;
     }
   }
@@ -108,6 +111,22 @@ bool simple_matches(const SimpleSelector& s, const dom::Node& node) {
 
 } // namespace
 
+static std::optional<std::uint8_t> parse_color_component(std::string_view tok) {
+  std::string t = trim(tok);
+  if (t.empty()) return std::nullopt;
+  bool percent = false;
+  if (t.back() == '%') { percent = true; t.pop_back(); }
+  try {
+    double v = std::stod(t);
+    if (percent) v = v * 255.0 / 100.0;
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    return static_cast<std::uint8_t>(v);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 std::optional<gfx::Color> parse_color(std::string_view value) {
   const std::string v = lower(trim(value));
   if (v.empty()) return std::nullopt;
@@ -118,17 +137,78 @@ std::optional<gfx::Color> parse_color(std::string_view value) {
   if (v == "blue") return gfx::rgb(30, 95, 200);
   if (v == "gray" || v == "grey") return gfx::rgb(120, 120, 120);
   if (v == "transparent") return std::nullopt;
+  // Common named colors seen on real pages.
+  if (v == "silver") return gfx::rgb(192, 192, 192);
+  if (v == "lightgray" || v == "lightgrey") return gfx::rgb(211, 211, 211);
+  if (v == "darkgray" || v == "darkgrey") return gfx::rgb(169, 169, 169);
+  if (v == "navy") return gfx::rgb(0, 0, 128);
+  if (v == "teal") return gfx::rgb(0, 128, 128);
+  if (v == "orange") return gfx::rgb(255, 165, 0);
+  if (v == "yellow") return gfx::rgb(255, 255, 0);
+  if (v == "purple") return gfx::rgb(128, 0, 128);
+  if (v == "maroon") return gfx::rgb(128, 0, 0);
+  if (v == "olive") return gfx::rgb(128, 128, 0);
+  if (v == "aqua" || v == "cyan") return gfx::rgb(0, 255, 255);
+  if (v == "fuchsia" || v == "magenta") return gfx::rgb(255, 0, 255);
+  if (v == "inherit" || v == "initial" || v == "unset" || v == "currentcolor") return std::nullopt;
 
-  if (v[0] == '#' && (v.size() == 7 || v.size() == 4)) {
+  if (v[0] == '#' && (v.size() == 7 || v.size() == 4 || v.size() == 9 || v.size() == 5)) {
     auto hex = [&](char c) -> int { return parse_hex_digit(c).value_or(0); };
     if (v.size() == 7) {
       return gfx::rgb(static_cast<std::uint8_t>(hex(v[1]) * 16 + hex(v[2])),
                       static_cast<std::uint8_t>(hex(v[3]) * 16 + hex(v[4])),
                       static_cast<std::uint8_t>(hex(v[5]) * 16 + hex(v[6])));
     }
+    if (v.size() == 9) { // #RRGGBBAA
+      return gfx::Color{static_cast<std::uint8_t>(hex(v[1]) * 16 + hex(v[2])),
+                        static_cast<std::uint8_t>(hex(v[3]) * 16 + hex(v[4])),
+                        static_cast<std::uint8_t>(hex(v[5]) * 16 + hex(v[6])),
+                        static_cast<std::uint8_t>(hex(v[7]) * 16 + hex(v[8]))};
+    }
+    if (v.size() == 5) { // #RGBA
+      return gfx::Color{static_cast<std::uint8_t>(hex(v[1]) * 17),
+                        static_cast<std::uint8_t>(hex(v[2]) * 17),
+                        static_cast<std::uint8_t>(hex(v[3]) * 17),
+                        static_cast<std::uint8_t>(hex(v[4]) * 17)};
+    }
     return gfx::rgb(static_cast<std::uint8_t>(hex(v[1]) * 17),
                     static_cast<std::uint8_t>(hex(v[2]) * 17),
                     static_cast<std::uint8_t>(hex(v[3]) * 17));
+  }
+
+  // rgb() / rgba()
+  if ((v.rfind("rgb(", 0) == 0 || v.rfind("rgba(", 0) == 0) && v.back() == ')') {
+    const auto lp = v.find('(');
+    std::string inner = v.substr(lp + 1, v.size() - lp - 2);
+    // Support both comma and space separated forms.
+    for (auto& c : inner) if (c == ',' || c == '/') c = ' ';
+    std::vector<std::string> parts;
+    std::size_t i = 0;
+    while (i < inner.size()) {
+      while (i < inner.size() && std::isspace(static_cast<unsigned char>(inner[i]))) ++i;
+      if (i >= inner.size()) break;
+      std::size_t start = i;
+      while (i < inner.size() && !std::isspace(static_cast<unsigned char>(inner[i]))) ++i;
+      parts.push_back(inner.substr(start, i - start));
+    }
+    if (parts.size() >= 3) {
+      auto r = parse_color_component(parts[0]);
+      auto g = parse_color_component(parts[1]);
+      auto b = parse_color_component(parts[2]);
+      if (r && g && b) {
+        std::uint8_t a = 255;
+        if (parts.size() >= 4) {
+          try {
+            double av = std::stod(parts[3]);
+            if (av <= 1.0) av = av * 255.0; // alpha as 0..1
+            if (av < 0) av = 0;
+            if (av > 255) av = 255;
+            a = static_cast<std::uint8_t>(av);
+          } catch (...) {}
+        }
+        return gfx::Color{*r, *g, *b, a};
+      }
+    }
   }
   return std::nullopt;
 }
@@ -374,20 +454,55 @@ std::vector<Rule> parse_stylesheet(std::string_view input) {
     const auto close = input.find('}', open + 1);
     if (close == std::string_view::npos) break;
 
-    Rule rule;
-    rule.order = order++;
-    const auto parts = split_selector_parts(input.substr(pos, open - pos));
-    for (const auto& part : parts) {
-      SimpleSelector s;
-      parse_simple_selector(part, s);
-      if (!s.id.empty()) ++rule.selector.specificity_a;
-      if (!s.class_.empty()) ++rule.selector.specificity_b;
-      if (!s.tag.empty()) ++rule.selector.specificity_c;
-      rule.selector.parts.push_back(std::move(s));
+    // Skip @-rules (e.g. @media, @keyframes) by dropping their block for now.
+    std::string_view prelude = input.substr(pos, open - pos);
+    std::string_view prelude_trimmed = prelude;
+    while (!prelude_trimmed.empty() && std::isspace(static_cast<unsigned char>(prelude_trimmed.front())))
+      prelude_trimmed.remove_prefix(1);
+    if (!prelude_trimmed.empty() && prelude_trimmed.front() == '@') {
+      // Naive skip: for @media/@supports we should parse inner rules, but we
+      // don't support them yet. Skip the whole block.
+      // Try to handle nested braces for @media.
+      int depth = 1;
+      std::size_t p = open + 1;
+      while (p < input.size() && depth > 0) {
+        if (input[p] == '{') ++depth;
+        else if (input[p] == '}') --depth;
+        ++p;
+      }
+      pos = p;
+      continue;
     }
-    rule.declarations = parse_declarations(input.substr(open + 1, close - (open + 1)));
-    if (!rule.selector.parts.empty() && !rule.declarations.empty()) {
-      rules.push_back(std::move(rule));
+
+    const auto decls = parse_declarations(input.substr(open + 1, close - (open + 1)));
+    if (!decls.empty()) {
+      // Split selectors by comma.
+      std::size_t start = 0;
+      while (start <= prelude.size()) {
+        std::size_t comma = prelude.find(',', start);
+        std::string_view sel_str = (comma == std::string_view::npos)
+                                       ? prelude.substr(start)
+                                       : prelude.substr(start, comma - start);
+        Rule rule;
+        rule.order = order++;
+        const auto parts = split_selector_parts(sel_str);
+        for (const auto& part : parts) {
+          SimpleSelector s;
+          parse_simple_selector(part, s);
+          // Skip empty selectors (can happen from malformed CSS)
+          if (s.tag.empty() && s.id.empty() && s.class_.empty()) continue;
+          if (!s.id.empty()) ++rule.selector.specificity_a;
+          if (!s.class_.empty()) ++rule.selector.specificity_b;
+          if (!s.tag.empty()) ++rule.selector.specificity_c;
+          rule.selector.parts.push_back(std::move(s));
+        }
+        rule.declarations = decls;
+        if (!rule.selector.parts.empty()) {
+          rules.push_back(std::move(rule));
+        }
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+      }
     }
     pos = close + 1;
   }
@@ -415,11 +530,35 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     if (auto sz = parse_px(decl.value)) out.font_size_px = *sz;
   } else if (decl.property == "font-weight") {
     if (auto w = parse_font_weight(decl.value)) out.font_weight = *w;
-  } else if (decl.property == "text-decoration") {
+  } else if (decl.property == "text-decoration" || decl.property == "text-decoration-line") {
     const std::string v = lower(trim(decl.value));
-    out.text_decoration_underline = (v == "underline");
+    if (v.find("underline") != std::string::npos) out.text_decoration_underline = true;
+    else if (v.find("none") != std::string::npos) out.text_decoration_underline = false;
   } else if (decl.property == "background-color") {
     if (auto c = parse_color(decl.value)) out.background_color = *c;
+  } else if (decl.property == "background") {
+    // Shorthand: try to extract a color. Ignore images/gradients for now.
+    const std::string v = lower(trim(decl.value));
+    if (auto c = parse_color(v)) {
+      out.background_color = *c;
+    } else {
+      // Scan tokens for a color (handles "background: #fff url(...)" etc.)
+      std::size_t i = 0;
+      while (i < v.size()) {
+        while (i < v.size() && std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+        if (i >= v.size()) break;
+        std::size_t start = i;
+        // skip url(...)
+        if (v.compare(i, 4, "url(") == 0) {
+          auto close = v.find(')', i);
+          i = (close == std::string::npos) ? v.size() : close + 1;
+          continue;
+        }
+        while (i < v.size() && !std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+        auto tok = v.substr(start, i - start);
+        if (auto c = parse_color(tok)) { out.background_color = *c; break; }
+      }
+    }
   } else if (decl.property == "width") {
     if (auto w = parse_length(decl.value)) out.width = *w;
   } else if (decl.property == "height") {
@@ -448,6 +587,47 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     if (auto bw = parse_length(decl.value)) out.border_width = *bw;
   } else if (decl.property == "border-color") {
     if (auto c = parse_color(decl.value)) out.border_color = *c;
+  } else if (decl.property == "border" || decl.property == "border-top" ||
+             decl.property == "border-right" || decl.property == "border-bottom" ||
+             decl.property == "border-left") {
+    // Shorthand: <width> <style> <color> in any order.
+    const std::string v = lower(trim(decl.value));
+    if (v == "none" || v == "0" || v == "hidden") {
+      if (decl.property == "border") out.border_width = gfx::Length{0.0, false, false};
+    } else {
+      // tokenize
+      std::vector<std::string> toks;
+      std::size_t i = 0;
+      while (i < v.size()) {
+        while (i < v.size() && std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+        if (i >= v.size()) break;
+        std::size_t start = i;
+        while (i < v.size() && !std::isspace(static_cast<unsigned char>(v[i]))) ++i;
+        toks.push_back(v.substr(start, i - start));
+      }
+      for (auto& tok : toks) {
+        // border style keywords
+        if (tok == "solid" || tok == "dashed" || tok == "dotted" || tok == "double" ||
+            tok == "groove" || tok == "ridge" || tok == "inset" || tok == "outset" ||
+            tok == "none" || tok == "hidden") {
+          continue;
+        }
+        if (auto c = parse_color(tok)) { out.border_color = *c; continue; }
+        if (auto w = parse_length(tok)) {
+          if (!w->is_auto) out.border_width = *w;
+          continue;
+        }
+      }
+      // If a border shorthand was given with a visible style but no explicit width,
+      // default to 1px (browser default). Only when we saw a style keyword.
+      bool has_style = false;
+      for (auto& tok : toks) {
+        if (tok == "solid" || tok == "dashed" || tok == "dotted" || tok == "double" ||
+            tok == "groove" || tok == "ridge" || tok == "inset" || tok == "outset")
+          has_style = true;
+      }
+      if (has_style && !out.border_width) out.border_width = gfx::Length{1.0, false, false};
+    }
   } else if (decl.property == "text-align") {
     if (auto ta = parse_text_align(decl.value)) out.text_align = *ta;
   } else if (decl.property == "line-height") {

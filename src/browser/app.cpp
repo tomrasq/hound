@@ -186,6 +186,47 @@ LoadResult load_url(const std::string& input) {
   return {parsed->to_string(), {}, "Unsupported URL scheme", false};
 }
 
+// Collect external stylesheet URLs from <link rel="stylesheet" href="...">.
+void collect_stylesheet_refs(const hound::dom::Node& node,
+                             std::vector<std::string>& refs) {
+  if (node.type == hound::dom::NodeType::Element && node.name == "link") {
+    const auto* rel = hound::dom::find_attr(node, "rel");
+    const auto* href = hound::dom::find_attr(node, "href");
+    if (rel && href) {
+      std::string r = *rel;
+      std::transform(r.begin(), r.end(), r.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      if (r.find("stylesheet") != std::string::npos) refs.push_back(*href);
+    }
+  }
+  for (const auto& child : node.children) collect_stylesheet_refs(*child, refs);
+}
+
+// Fetch external stylesheets referenced by <link rel=stylesheet>. Failures are
+// silently ignored: the document still renders with whatever CSS it has.
+std::vector<std::string> load_external_css(const hound::dom::Node& dom,
+                                            const std::string& base_url) {
+  std::vector<std::string> refs;
+  collect_stylesheet_refs(dom, refs);
+  std::vector<std::string> css_list;
+  auto base = hound::url::parse(base_url);
+  for (const auto& ref : refs) {
+    std::optional<hound::url::Url> url;
+    if (base) url = hound::url::resolve(*base, ref);
+    else url = hound::url::parse(ref);
+    if (!url) continue;
+    std::optional<std::string> text;
+    if (url->is_http()) {
+      auto response = hound::net::fetch(*url);
+      if (response.ok && response.status < 400) text = std::move(response.body);
+    } else if (url->is_file()) {
+      text = read_file(url->path);
+    }
+    if (text) css_list.push_back(std::move(*text));
+  }
+  return css_list;
+}
+
 AppState navigate(AppState state, std::string target, bool push_history = true) {
   if (push_history && !state.current_url.empty()) {
     state.history_back.push_back(state.current_url);
@@ -205,7 +246,8 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
   }
 
   const auto dom = hound::html::parse(loaded.html);
-  state.document = hound::layout::build(dom);
+  auto external_css = load_external_css(dom, loaded.source_name);
+  state.document = hound::layout::build(dom, external_css);
   size_document(state.document, state.window_width - 2 * hound::render::kContentPadding);
   state.has_document = true;
   state.current_url = loaded.source_name;
