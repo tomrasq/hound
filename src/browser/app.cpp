@@ -25,12 +25,16 @@ static constexpr std::size_t kMaxSingleAlloc = 512ULL * 1024 * 1024;
 
 void* operator new(std::size_t size) {
   if (size > kMaxSingleAlloc) throw std::bad_alloc();
-  return std::malloc(size);
+  void* p = std::malloc(size);
+  if (!p) throw std::bad_alloc();
+  return p;
 }
 
 void* operator new[](std::size_t size) {
   if (size > kMaxSingleAlloc) throw std::bad_alloc();
-  return std::malloc(size);
+  void* p = std::malloc(size);
+  if (!p) throw std::bad_alloc();
+  return p;
 }
 
 void operator delete(void* ptr) noexcept { std::free(ptr); }
