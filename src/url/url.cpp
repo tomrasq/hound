@@ -40,8 +40,12 @@ std::string Url::to_string() const {
 bool Url::is_file() const { return scheme == "file"; }
 bool Url::is_http() const { return scheme == "http" || scheme == "https"; }
 
+// Upper bound on URL length so a corrupt or malicious input can't make us
+// allocate gigabytes for a single URL string.
+constexpr std::size_t kMaxUrlLength = 64 * 1024;
+
 std::optional<Url> parse(std::string_view input) {
-  if (input.empty()) {
+  if (input.empty() || input.size() > kMaxUrlLength) {
     return std::nullopt;
   }
 
@@ -114,6 +118,9 @@ std::optional<Url> resolve(const Url& base, std::string_view reference) {
   }
 
   // Relative reference against base.
+  if (base.raw.size() > kMaxUrlLength) {
+    return std::nullopt;
+  }
   Url out = base;
   if (!reference.empty() && reference.front() == '/') {
     out.path = std::string(reference);
