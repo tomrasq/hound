@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "gfx/primitives.h"
 #include "layout/document_layout.h"
@@ -23,6 +24,57 @@ struct FontContext {
     auto font = text::Font::load_family(family, weight, pixel_size);
     return font ? font.get() : nullptr;
   }
+};
+
+// Optional paint diagnostics. Enabled through the environment variables
+// HOUND_DEBUG_BOXES / HOUND_DEBUG_LINES so normal rendering is unaffected.
+struct PaintOptions {
+  bool debug_boxes = false;
+  bool debug_lines = false;
+};
+
+// Shared state for one paint pass. All box/line geometry is in document space;
+// PaintContext converts to screen space once and applies the clip stack.
+class PaintContext {
+ public:
+  PaintContext(platform::SdlPlatform& platform,
+               const FontContext& fonts,
+               const gfx::Rect& area,
+               int scroll_y,
+               PaintOptions options = {});
+
+  ~PaintContext();
+
+  PaintContext(const PaintContext&) = delete;
+  PaintContext& operator=(const PaintContext&) = delete;
+
+  platform::SdlPlatform& platform() { return platform_; }
+  const FontContext& fonts() const { return fonts_; }
+  const PaintOptions& options() const { return options_; }
+  const gfx::Rect& area() const { return area_; }
+  int scroll_y() const { return scroll_y_; }
+
+  int sx(int doc_x) const { return area_.x + kContentPadding + doc_x; }
+  int sy(int doc_y) const { return area_.y + kContentPadding - scroll_y_ + doc_y; }
+
+  gfx::Rect screen(const gfx::Rect& doc_rect) const {
+    return gfx::Rect{sx(doc_rect.x), sy(doc_rect.y), doc_rect.w, doc_rect.h};
+  }
+
+  // Fill a document-space rect, intersected with the active clip.
+  void fill(const gfx::Rect& doc_rect, gfx::Color color);
+
+  // Clip stack for future overflow/positioned content.
+  void push_clip(const gfx::Rect& doc_rect);
+  void pop_clip();
+
+ private:
+  platform::SdlPlatform& platform_;
+  const FontContext& fonts_;
+  gfx::Rect area_;
+  int scroll_y_;
+  PaintOptions options_;
+  std::vector<gfx::Rect> clips_;
 };
 
 // Inline measurement callbacks for layout, using the same style/font
