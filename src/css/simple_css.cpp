@@ -428,6 +428,26 @@ std::optional<Float> parse_float(std::string_view value) {
   return std::nullopt;
 }
 
+std::optional<BorderStyle> parse_border_style(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "solid") return BorderStyle::Solid;
+  if (v == "dashed") return BorderStyle::Dashed;
+  if (v == "dotted") return BorderStyle::Dotted;
+  if (v == "double") return BorderStyle::Double;
+  if (v == "none" || v == "hidden") return BorderStyle::None;
+  return std::nullopt;
+}
+
+std::optional<ListStyleType> parse_list_style_type(std::string_view value) {
+  const std::string v = lower(trim(value));
+  if (v == "none") return ListStyleType::None;
+  if (v == "disc") return ListStyleType::Disc;
+  if (v == "circle") return ListStyleType::Circle;
+  if (v == "square") return ListStyleType::Square;
+  if (v == "decimal" || v == "decimal-leading-zero") return ListStyleType::Decimal;
+  return std::nullopt;
+}
+
 std::vector<Declaration> parse_declarations(std::string_view input) {
   std::vector<Declaration> out;
   std::size_t pos = 0;
@@ -526,6 +546,53 @@ bool selector_matches(const Selector& sel, const dom::Node& node) {
   return idx < 0;
 }
 
+std::vector<std::string_view> split_ws(std::string_view value) {
+  std::vector<std::string_view> out;
+  std::size_t i = 0;
+  while (i < value.size()) {
+    while (i < value.size() && std::isspace(static_cast<unsigned char>(value[i]))) ++i;
+    if (i >= value.size()) break;
+    const std::size_t start = i;
+    while (i < value.size() && !std::isspace(static_cast<unsigned char>(value[i]))) ++i;
+    out.push_back(value.substr(start, i - start));
+  }
+  return out;
+}
+
+template <typename EdgeSet, typename Parse>
+void assign_edges(EdgeSet& out, std::string_view value, Parse parse) {
+  const auto parts = split_ws(value);
+  if (parts.empty()) return;
+  if (parts.size() == 1) {
+    if (auto v = parse(parts[0])) {
+      out.top = out.right = out.bottom = out.left = *v;
+    }
+    return;
+  }
+  if (auto top = parse(parts[0])) out.top = *top;
+  if (parts.size() >= 2) {
+    if (auto lr = parse(parts[1])) out.right = out.left = *lr;
+  }
+  if (parts.size() >= 3) {
+    if (auto bottom = parse(parts[2])) out.bottom = *bottom;
+  }
+  if (parts.size() >= 4) {
+    if (auto left = parse(parts[3])) out.left = *left;
+  }
+}
+
+EdgeValues<gfx::Color> parse_edge_colors(std::string_view value) {
+  EdgeValues<gfx::Color> e;
+  assign_edges(e, value, [](std::string_view tok) { return parse_color(tok); });
+  return e;
+}
+
+EdgeValues<BorderStyle> parse_edge_styles(std::string_view value) {
+  EdgeValues<BorderStyle> e;
+  assign_edges(e, value, [](std::string_view tok) { return parse_border_style(tok); });
+  return e;
+}
+
 void apply_declaration(ComputedStyle& out, const Declaration& decl) {
   if (decl.property == "color") {
     if (auto c = parse_color(decl.value)) out.color = *c;
@@ -587,49 +654,108 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
   } else if (decl.property == "padding-left") {
     if (auto v = parse_length(decl.value)) out.padding.left = *v;
   } else if (decl.property == "border-width") {
-    if (auto bw = parse_length(decl.value)) out.border_width = *bw;
+    const Edges e = parse_edge_lengths(decl.value);
+    out.border_widths = e;
+    if (e.top) out.border_width = *e.top;
+  } else if (decl.property == "border-top-width" ||
+             decl.property == "border-right-width" ||
+             decl.property == "border-bottom-width" ||
+             decl.property == "border-left-width") {
+    if (auto w = parse_length(decl.value)) {
+      if (decl.property == "border-top-width") out.border_widths.top = *w;
+      else if (decl.property == "border-right-width") out.border_widths.right = *w;
+      else if (decl.property == "border-bottom-width") out.border_widths.bottom = *w;
+      else out.border_widths.left = *w;
+    }
   } else if (decl.property == "border-color") {
-    if (auto c = parse_color(decl.value)) out.border_color = *c;
+    const auto e = parse_edge_colors(decl.value);
+    out.border_colors = e;
+    if (e.top) out.border_color = *e.top;
+  } else if (decl.property == "border-top-color" ||
+             decl.property == "border-right-color" ||
+             decl.property == "border-bottom-color" ||
+             decl.property == "border-left-color") {
+    if (auto c = parse_color(decl.value)) {
+      if (decl.property == "border-top-color") out.border_colors.top = *c;
+      else if (decl.property == "border-right-color") out.border_colors.right = *c;
+      else if (decl.property == "border-bottom-color") out.border_colors.bottom = *c;
+      else out.border_colors.left = *c;
+    }
+  } else if (decl.property == "border-style") {
+    out.border_styles = parse_edge_styles(decl.value);
+  } else if (decl.property == "border-top-style" ||
+             decl.property == "border-right-style" ||
+             decl.property == "border-bottom-style" ||
+             decl.property == "border-left-style") {
+    if (auto st = parse_border_style(decl.value)) {
+      if (decl.property == "border-top-style") out.border_styles.top = *st;
+      else if (decl.property == "border-right-style") out.border_styles.right = *st;
+      else if (decl.property == "border-bottom-style") out.border_styles.bottom = *st;
+      else out.border_styles.left = *st;
+    }
   } else if (decl.property == "border" || decl.property == "border-top" ||
              decl.property == "border-right" || decl.property == "border-bottom" ||
              decl.property == "border-left") {
     // Shorthand: <width> <style> <color> in any order.
     const std::string v = lower(trim(decl.value));
-    if (v == "none" || v == "0" || v == "hidden") {
-      if (decl.property == "border") out.border_width = gfx::Length{0.0, false, false};
-    } else {
-      // tokenize
-      std::vector<std::string> toks;
-      std::size_t i = 0;
-      while (i < v.size()) {
-        while (i < v.size() && std::isspace(static_cast<unsigned char>(v[i]))) ++i;
-        if (i >= v.size()) break;
-        std::size_t start = i;
-        while (i < v.size() && !std::isspace(static_cast<unsigned char>(v[i]))) ++i;
-        toks.push_back(v.substr(start, i - start));
-      }
-      for (auto& tok : toks) {
-        // border style keywords
-        if (tok == "solid" || tok == "dashed" || tok == "dotted" || tok == "double" ||
-            tok == "groove" || tok == "ridge" || tok == "inset" || tok == "outset" ||
-            tok == "none" || tok == "hidden") {
-          continue;
-        }
-        if (auto c = parse_color(tok)) { out.border_color = *c; continue; }
+    std::optional<gfx::Length> width;
+    std::optional<BorderStyle> style;
+    std::optional<gfx::Color> color;
+    if (v == "none" || v == "hidden") {
+      width = gfx::Length{0.0, false, false};
+      style = BorderStyle::None;
+    } else if (v != "0") {
+      for (const auto& tok : split_ws(v)) {
+        if (auto st = parse_border_style(tok)) { style = *st; continue; }
+        if (auto c = parse_color(tok)) { color = *c; continue; }
         if (auto w = parse_length(tok)) {
-          if (!w->is_auto) out.border_width = *w;
-          continue;
+          if (!w->is_auto) width = *w;
         }
       }
-      // If a border shorthand was given with a visible style but no explicit width,
-      // default to 1px (browser default). Only when we saw a style keyword.
-      bool has_style = false;
-      for (auto& tok : toks) {
-        if (tok == "solid" || tok == "dashed" || tok == "dotted" || tok == "double" ||
-            tok == "groove" || tok == "ridge" || tok == "inset" || tok == "outset")
-          has_style = true;
+      if (style && *style != BorderStyle::None && !width) {
+        width = gfx::Length{1.0, false, false};
       }
-      if (has_style && !out.border_width) out.border_width = gfx::Length{1.0, false, false};
+    } else {
+      width = gfx::Length{0.0, false, false};
+    }
+
+    auto apply_side = [&](Side side) {
+      auto& w = side == Side::Top ? out.border_widths.top
+              : side == Side::Right ? out.border_widths.right
+              : side == Side::Bottom ? out.border_widths.bottom
+                                     : out.border_widths.left;
+      auto& c = side == Side::Top ? out.border_colors.top
+              : side == Side::Right ? out.border_colors.right
+              : side == Side::Bottom ? out.border_colors.bottom
+                                     : out.border_colors.left;
+      auto& st = side == Side::Top ? out.border_styles.top
+               : side == Side::Right ? out.border_styles.right
+               : side == Side::Bottom ? out.border_styles.bottom
+                                      : out.border_styles.left;
+      if (width) w = *width;
+      if (color) c = *color;
+      if (style) st = *style;
+    };
+    if (decl.property == "border") {
+      apply_side(Side::Top);
+      apply_side(Side::Right);
+      apply_side(Side::Bottom);
+      apply_side(Side::Left);
+      if (width) out.border_width = *width;
+      if (color) out.border_color = *color;
+    } else if (decl.property == "border-top") apply_side(Side::Top);
+    else if (decl.property == "border-right") apply_side(Side::Right);
+    else if (decl.property == "border-bottom") apply_side(Side::Bottom);
+    else apply_side(Side::Left);
+  } else if (decl.property == "list-style-type") {
+    if (auto type = parse_list_style_type(decl.value)) out.list_style_type = *type;
+  } else if (decl.property == "list-style") {
+    // Shorthand: accept a recognized type token; image/position are deferred.
+    for (const auto& tok : split_ws(decl.value)) {
+      if (auto type = parse_list_style_type(tok)) {
+        out.list_style_type = *type;
+        break;
+      }
     }
   } else if (decl.property == "text-align") {
     if (auto ta = parse_text_align(decl.value)) out.text_align = *ta;
@@ -684,6 +810,48 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
   // NOTE: display:none is parsed but intentionally not honored from author
   // stylesheets: many sites hide content behind JS with display:none on
   // wrappers, and hound has no JS engine, so honoring it would blank pages.
+}
+
+const std::optional<gfx::Length>* side_length(const Edges& edges, Side side) {
+  switch (side) {
+    case Side::Top: return &edges.top;
+    case Side::Right: return &edges.right;
+    case Side::Bottom: return &edges.bottom;
+    case Side::Left: return &edges.left;
+  }
+  return nullptr;
+}
+
+template <typename T>
+const std::optional<T>* side_value(const EdgeValues<T>& edges, Side side) {
+  switch (side) {
+    case Side::Top: return &edges.top;
+    case Side::Right: return &edges.right;
+    case Side::Bottom: return &edges.bottom;
+    case Side::Left: return &edges.left;
+  }
+  return nullptr;
+}
+
+int border_width(const ComputedStyle& style, Side side, int containing_width,
+                 int fallback) {
+  const auto* edge = side_length(style.border_widths, side);
+  const auto* len = (edge && *edge) ? edge : &style.border_width;
+  if (!len || !*len || (*len)->is_auto) return fallback;
+  if ((*len)->percent) return static_cast<int>(containing_width * (*len)->value / 100.0);
+  return static_cast<int>((*len)->value);
+}
+
+std::optional<gfx::Color> border_color(const ComputedStyle& style, Side side) {
+  const auto* edge = side_value(style.border_colors, side);
+  if (edge && *edge) return *edge;
+  return style.border_color;
+}
+
+BorderStyle border_style(const ComputedStyle& style, Side side) {
+  const auto* edge = side_value(style.border_styles, side);
+  if (edge && *edge) return **edge;
+  return BorderStyle::Solid;
 }
 
 StyleIndex::StyleIndex(const std::vector<Rule>& rules) : rules_(&rules) {
@@ -775,6 +943,8 @@ ComputedStyle StyleIndex::compute(const dom::Node& node,
     if (!style.color && parent->color) style.color = parent->color;
     if (!style.font_size_px && parent->font_size_px) style.font_size_px = parent->font_size_px;
     if (!style.font_weight && parent->font_weight) style.font_weight = parent->font_weight;
+    if (!style.list_style_type && parent->list_style_type)
+      style.list_style_type = parent->list_style_type;
   }
 
   return style;

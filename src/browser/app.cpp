@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -549,6 +550,12 @@ int run() {
   }
 
   AppState state;
+  // Small development hook: lets smoke tests open a local fixture without
+  // changing the normal startup page.
+  if (const char* initial_url = std::getenv("HOUND_INITIAL_URL");
+      initial_url && *initial_url) {
+    state.current_url = initial_url;
+  }
   const auto initial_size = platform->window_size();
   state.window_width = initial_size.w;
   state.window_height = initial_size.h;

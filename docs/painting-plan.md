@@ -12,20 +12,19 @@ feature is discovered while working on paint, add it there.
 
 `src/render/document_view.cpp` currently does:
 
-- fill the viewport with a light background;
+- fill the viewport, propagating `html`/`body` backgrounds to the canvas;
 - walk the styled box tree;
-- paint `background-color` on each box's padding box;
-- paint a uniform border if `border-width`/`border-color` are set;
+- paint `background-color` over each box's border box;
+- paint per-side border widths/colors with `solid`, `dashed`, `dotted`, and
+  `double` styles;
 - paint line-box backgrounds/underlines and glyph runs;
-- paint simple `<hr>` rules;
+- paint `<hr>` from its border/margin styling;
+- paint list markers (`disc`, `circle`, `square`, decimal) as inline runs;
 - hit-test links from line-box run rectangles.
 
 Known paint gaps:
 
-- CSS backgrounds should cover the border box by default; root/body background
-  propagation is not implemented.
-- Borders are uniform only: no per-side widths/colors, no `solid`/`dashed`/
-  `dotted`/`double`, no radius.
+- `border-radius` is not implemented.
 - Underlines use the line-box height instead of font baseline metrics.
 - Inline padding, inline borders, and per-run backgrounds are approximated.
 - No `<img>`, background images, gradients, shadows, opacity, or overflow clip.
@@ -67,6 +66,8 @@ Goal: make paint code easy to extend without regressions.
 **Acceptance:** existing fixtures render identically; DDG/GitHub smoke tests do
 not regress.
 
+**Status:** done in `fbbbae5`.
+
 ---
 
 ## Phase 1 — Box Decorations
@@ -85,6 +86,10 @@ layout.
 
 **Acceptance:** a local fixture with colored boxes, per-side borders, list
 markers, and `<hr>` renders as expected.
+
+**Status:** implemented. Verified with a clean build, a CSS/layout assertion
+harness for per-side widths/styles/colors, markers and `<hr>`, and app smoke
+tests with the local fixture (normal and debug overlays).
 
 ---
 

@@ -110,9 +110,10 @@ static int resolve_content_width(const Box& box, int containing_width) {
   const int mr = resolve_side(box.style.margin.right, containing_width, 0);
   const int pl = resolve_side(box.style.padding.left, containing_width, 0);
   const int pr = resolve_side(box.style.padding.right, containing_width, 0);
-  const int bw = resolve_side(box.style.border_width, containing_width, 0);
+  const int bl = css::border_width(box.style, css::Side::Left, containing_width);
+  const int br = css::border_width(box.style, css::Side::Right, containing_width);
   if (box.style.width.is_auto) {
-    int w = containing_width - ml - mr - pl - pr - bw * 2;
+    int w = containing_width - ml - mr - pl - pr - bl - br;
     if (w < 0) w = 0;
     return w;
   }
@@ -205,7 +206,8 @@ int max_content_width(const Box& box, const InlineMetrics& metrics) {
 
   const int pl = resolve_side(box.style.padding.left, 1000000, 0);
   const int pr = resolve_side(box.style.padding.right, 1000000, 0);
-  const int bw = resolve_side(box.style.border_width, 1000000, 0);
+  const int bl = css::border_width(box.style, css::Side::Left, 1000000);
+  const int br = css::border_width(box.style, css::Side::Right, 1000000);
 
   int w = 0;
   // Inline content: flow at an effectively unlimited width, take the line extent.
@@ -230,13 +232,14 @@ int max_content_width(const Box& box, const InlineMetrics& metrics) {
       int cw = max_content_width(*child, metrics);
       cw += resolve_side(child->style.margin.left, 1000000, 0);
       cw += resolve_side(child->style.margin.right, 1000000, 0);
-      cw += resolve_side(child->style.border_width, 1000000, 0) * 2;
+      cw += css::border_width(child->style, css::Side::Left, 1000000);
+      cw += css::border_width(child->style, css::Side::Right, 1000000);
       cw += resolve_side(child->style.padding.left, 1000000, 0);
       cw += resolve_side(child->style.padding.right, 1000000, 0);
       w = std::max(w, cw);
     }
   }
-  return w + pl + pr + bw * 2;
+  return w + pl + pr + bl + br;
 }
 
 // Shift a box subtree by (dx, dy) — places flex items at their final positions.
@@ -415,17 +418,20 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
   const int pr = resolve_side(box.style.padding.right, containing_width, 0);
   const int pb = resolve_side(box.style.padding.bottom, containing_width, 0);
   const int pl = resolve_side(box.style.padding.left, containing_width, 0);
-  const int bw = resolve_side(box.style.border_width, containing_width, 0);
+  const int bt = css::border_width(box.style, css::Side::Top, containing_width);
+  const int br = css::border_width(box.style, css::Side::Right, containing_width);
+  const int bb = css::border_width(box.style, css::Side::Bottom, containing_width);
+  const int bl = css::border_width(box.style, css::Side::Left, containing_width);
 
   const int content_w = override_w >= 0 ? override_w
                                         : resolve_content_width(box, containing_width);
 
   box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
   box.padding_box = gfx::Rect{content_x - pl, content_y - pt, content_w + pl + pr, 0};
-  box.border_box = gfx::Rect{content_x - pl - bw, content_y - pt - bw,
-                             content_w + pl + pr + bw * 2, 0};
-  box.margin_box = gfx::Rect{content_x - pl - bw - ml, content_y - pt - bw - mt,
-                             content_w + pl + pr + bw * 2 + ml + mr, 0};
+  box.border_box = gfx::Rect{content_x - pl - bl, content_y - pt - bt,
+                             content_w + pl + pr + bl + br, 0};
+  box.margin_box = gfx::Rect{content_x - pl - bl - ml, content_y - pt - bt - mt,
+                             content_w + pl + pr + bl + br + ml + mr, 0};
 
   box.line_boxes.clear();
   int content_h = 0;
@@ -472,6 +478,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       if (child->style.float_ == css::Float::Left ||
           child->style.float_ == css::Float::Right) {
         int child_mt = resolve_side(child->style.margin.top, content_w, 0);
+        int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
         int child_ml = resolve_side(child->style.margin.left, content_w, 0);
         int child_mr = resolve_side(child->style.margin.right, content_w, 0);
         layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1);
@@ -485,26 +492,24 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
           child->content_box.y = cursor_y + child_mt;
         }
         // Recompute derived rects after positioning
+        const int fpt = resolve_side(child->style.padding.top, content_w, 0);
+        const int fpr = resolve_side(child->style.padding.right, content_w, 0);
+        const int fpb = resolve_side(child->style.padding.bottom, content_w, 0);
+        const int fpl = resolve_side(child->style.padding.left, content_w, 0);
+        const int fbt = css::border_width(child->style, css::Side::Top, content_w);
+        const int fbr = css::border_width(child->style, css::Side::Right, content_w);
+        const int fbb = css::border_width(child->style, css::Side::Bottom, content_w);
+        const int fbl = css::border_width(child->style, css::Side::Left, content_w);
         child->padding_box = gfx::Rect{
-            child->content_box.x - resolve_side(child->style.padding.left, content_w, 0),
-            child->content_box.y - resolve_side(child->style.padding.top, content_w, 0),
-            child->content_box.w + resolve_side(child->style.padding.left, content_w, 0) +
-                resolve_side(child->style.padding.right, content_w, 0),
-            child->content_box.h};
+            child->content_box.x - fpl, child->content_box.y - fpt,
+            child->content_box.w + fpl + fpr, child->content_box.h + fpt + fpb};
         child->border_box = gfx::Rect{
-            child->padding_box.x - resolve_side(child->style.border_width, content_w, 0),
-            child->padding_box.y - resolve_side(child->style.border_width, content_w, 0),
-            child->padding_box.w + 2 * resolve_side(child->style.border_width, content_w, 0),
-            child->padding_box.h + 2 * resolve_side(child->style.border_width, content_w, 0)};
+            child->padding_box.x - fbl, child->padding_box.y - fbt,
+            child->padding_box.w + fbl + fbr, child->padding_box.h + fbt + fbb};
         child->margin_box = gfx::Rect{
-            child->border_box.x - resolve_side(child->style.margin.left, content_w, 0),
-            child->border_box.y - resolve_side(child->style.margin.top, content_w, 0),
-            child->border_box.w +
-                resolve_side(child->style.margin.left, content_w, 0) +
-                resolve_side(child->style.margin.right, content_w, 0),
-            child->border_box.h +
-                resolve_side(child->style.margin.top, content_w, 0) +
-                resolve_side(child->style.margin.bottom, content_w, 0)};
+            child->border_box.x - child_ml, child->border_box.y - child_mt,
+            child->border_box.w + child_ml + child_mr,
+            child->border_box.h + child_mt + child_mb};
         continue;
       }
 
@@ -522,7 +527,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       // border-top, or inline content before this child.
       int gap;
       if (first && resolve_side(box.style.padding.top, content_w, 0) == 0 &&
-          resolve_side(box.style.border_width, content_w, 0) == 0) {
+          css::border_width(box.style, css::Side::Top, content_w) == 0) {
         int box_mt = resolve_side(box.style.margin.top, content_w, 0);
         gap = std::max(child_mt, box_mt) - box_mt;
       } else {
@@ -543,9 +548,9 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
 
       // Recompute derived rects after potential repositioning
       int child_pl = resolve_side(child->style.padding.left, content_w, 0);
-      int child_bw = resolve_side(child->style.border_width, content_w, 0);
+      int child_bl = css::border_width(child->style, css::Side::Left, content_w);
       child->padding_box.x = child->content_box.x - child_pl;
-      child->border_box.x = child->padding_box.x - child_bw;
+      child->border_box.x = child->padding_box.x - child_bl;
       child->margin_box.x = child->border_box.x - child_ml;
 
       prev_margin_bottom = child_mb;
@@ -561,8 +566,8 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     if (!first) {
       int box_mb = resolve_side(box.style.margin.bottom, content_w, 0);
       int box_pb = resolve_side(box.style.padding.bottom, content_w, 0);
-      int box_bw = resolve_side(box.style.border_width, content_w, 0);
-      if (box_pb == 0 && box_bw == 0) {
+      int box_bb = css::border_width(box.style, css::Side::Bottom, content_w);
+      if (box_pb == 0 && box_bb == 0) {
         content_h += std::max(last_block_child_mb - box_mb, 0);
       }
     }
@@ -576,8 +581,8 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
 
   box.content_box.h = content_h;
   box.padding_box.h = content_h + pt + pb;
-  box.border_box.h = content_h + pt + pb + bw * 2;
-  box.margin_box.h = mt + content_h + pt + pb + bw * 2 + mb;
+  box.border_box.h = content_h + pt + pb + bt + bb;
+  box.margin_box.h = mt + content_h + pt + pb + bt + bb + mb;
 }
 
 struct BuildState {
@@ -637,19 +642,49 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
       }
     }
     if (node.name == "hr") {
-      // Default spacing so the rule isn't flush against neighbors.
+      // UA-style default spacing/rule. Author borders take precedence.
       box->style.margin.top = gfx::Length{8.0, false, false};
       box->style.margin.bottom = gfx::Length{8.0, false, false};
+      if (!computed.border_widths.top && !computed.border_width) {
+        box->style.border_widths.top = gfx::Length{1.0, false, false};
+      }
+      if (!computed.border_colors.top && !computed.border_color) {
+        box->style.border_colors.top = gfx::rgb(185, 190, 198);
+      }
+      if (!computed.border_styles.top) {
+        box->style.border_styles.top = css::BorderStyle::Solid;
+      }
     }
     if (node.name == "li") {
-      // Simple list marker + indent (Phase 2 approximation of ::marker).
-      box->style.margin.left = gfx::Length{40.0, false, false};
-      auto marker = std::make_shared<Box>();
-      marker->display = BoxDisplay::Inline;
-      marker->text = "- ";
-      marker->style = computed;
-      marker->parent = box.get();
-      box->children.push_back(marker);
+      // Approximate ::marker with a text run so it participates in normal
+      // inline layout. CSS list-style-type is inherited; fall back to the
+      // containing list element's tag.
+      const auto type = computed.list_style_type.value_or(
+          state.current_box && state.current_box->tag == "ol"
+              ? css::ListStyleType::Decimal
+              : css::ListStyleType::Disc);
+      if (type != css::ListStyleType::None) {
+        box->style.margin.left = gfx::Length{40.0, false, false};
+        int ordinal = 1;
+        if (state.current_box) {
+          for (const auto& sibling : state.current_box->children) {
+            if (sibling->tag == "li") ++ordinal;
+          }
+        }
+        auto marker = std::make_shared<Box>();
+        marker->display = BoxDisplay::Inline;
+        switch (type) {
+          case css::ListStyleType::Circle: marker->text = "○ "; break;
+          case css::ListStyleType::Square: marker->text = "▪ "; break;
+          case css::ListStyleType::Decimal: marker->text = std::to_string(ordinal) + ". "; break;
+          case css::ListStyleType::None: break;
+          case css::ListStyleType::Disc:
+          default: marker->text = "• "; break;
+        }
+        marker->style = computed;
+        marker->parent = box.get();
+        box->children.push_back(marker);
+      }
     }
     if (state.current_box) {
       state.current_box->children.push_back(box);

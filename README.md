@@ -70,6 +70,14 @@ docs/
 - Isolate side effects (platform, network, JS host bindings)
 - Backend interfaces for platform/render/js so implementations can be swapped
 
+## Development environment variables
+
+- `HOUND_INITIAL_URL=...` opens a URL on startup (useful for local fixtures).
+- `HOUND_DEBUG_BOXES=1` draws margin/border/padding/content box outlines.
+- `HOUND_DEBUG_LINES=1` draws line-box outlines.
+
+Set a debug variable to `0` or leave it unset to disable it.
+
 ## Status
 
-Bootstrap / planning phase.
+See [docs/roadmap.md](docs/roadmap.md) for current capabilities and remaining work.

@@ -66,13 +66,20 @@ enum class AlignItems { Stretch, FlexStart, Center, FlexEnd };
 // CSS float values. Phase 3 subset: left|right only.
 enum class Float { None, Left, Right };
 
+enum class Side { Top, Right, Bottom, Left };
+enum class BorderStyle { None, Solid, Dashed, Dotted, Double };
+enum class ListStyleType { None, Disc, Circle, Square, Decimal };
+
 // One value per side (unset => not specified).
-struct Edges {
-  std::optional<gfx::Length> top;
-  std::optional<gfx::Length> right;
-  std::optional<gfx::Length> bottom;
-  std::optional<gfx::Length> left;
+template <typename T>
+struct EdgeValues {
+  std::optional<T> top;
+  std::optional<T> right;
+  std::optional<T> bottom;
+  std::optional<T> left;
 };
+
+using Edges = EdgeValues<gfx::Length>;
 
 struct ComputedStyle {
   std::optional<gfx::Color> color;
@@ -88,8 +95,12 @@ struct ComputedStyle {
   gfx::Length height{0.0, false, true};
   Edges margin;
   Edges padding;
-  std::optional<gfx::Length> border_width;
-  std::optional<gfx::Color> border_color;
+  std::optional<gfx::Length> border_width;       // uniform shorthand fallback
+  std::optional<gfx::Color> border_color;        // uniform shorthand fallback
+  Edges border_widths;
+  EdgeValues<gfx::Color> border_colors;
+  EdgeValues<BorderStyle> border_styles;
+  std::optional<ListStyleType> list_style_type; // inherits
   std::optional<Display> display; // nullopt => use the tag-name default
 
   // Flexbox (container properties + per-item flex-grow).
@@ -119,6 +130,14 @@ std::optional<JustifyContent> parse_justify_content(std::string_view value);
 std::optional<AlignItems> parse_align_items(std::string_view value);
 std::optional<double> parse_number(std::string_view value);
 std::optional<Float> parse_float(std::string_view value);
+std::optional<BorderStyle> parse_border_style(std::string_view value);
+std::optional<ListStyleType> parse_list_style_type(std::string_view value);
+
+// Resolved border helpers: per-side values override the uniform shorthand.
+int border_width(const ComputedStyle& style, Side side, int containing_width,
+                 int fallback = 0);
+std::optional<gfx::Color> border_color(const ComputedStyle& style, Side side);
+BorderStyle border_style(const ComputedStyle& style, Side side);
 
 // Selector matching (supports descendant combinators).
 bool selector_matches(const Selector& sel, const dom::Node& node);

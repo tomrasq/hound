@@ -43,8 +43,8 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Specificity ranking (a,b,c) + document order tie-breaking
 - Stylesheet rules are indexed by rightmost selector for fast cascade on large sites
 - Inline `style=""` attributes take highest priority
-- Inheritance of unset properties (`color`, `font-size`, `font-weight`) from parent
-- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`, `background`/`background-color`, `border`/`border-width`/`border-color`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
+- Inheritance of unset properties (`color`, `font-size`, `font-weight`, `list-style-type`) from parent
+- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`, `background`/`background-color`, `border`/`border-width`/`border-color`, per-side `border-*` width/color/style shorthands with `solid`/`dashed`/`dotted`/`double`, `list-style-type`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
 - Color syntax: named colors, `#rgb`/`#rrggbb`/`#rgba`/`#rrggbbaa`, `rgb()`/`rgba()` (comma and space separated, percentages)
 - Selectors: tag/class/id, combined, descendant combinators, comma-separated selector lists, universal selector `*`
 - `display:none` parsed but NOT honored from author stylesheets (sites hide content behind JS)
@@ -76,13 +76,19 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Alpha-blended glyph rendering (horizontal run optimization)
 - Bitmap font fallback if FreeType fails
 
+### Painting (`src/render/`)
+- Centralized `PaintContext` with document/screen conversion, clipping, and debug box/line overlays
+- `html`/`body` background propagation to the canvas
+- `background-color` painted over the border box
+- Per-side border widths/colors/styles (`solid`, `dashed`, `dotted`, `double`)
+- `<hr>` painted from UA/default border and margin styling
+- List markers for `disc`, `circle`, `square`, and decimal lists
+
 ### Not Yet Implemented (Roadmap)
 
 #### Layout
 - [ ] Float text wrap-around (floats are positioned but inline text doesn't wrap around them)
-- [ ] Parent/first-child/last-child margin collapse (currently only sibling margin collapse)
 - [ ] Negative margins
-- [ ] Auto margins for centering (`margin: auto`)
 - [ ] `float: none` override
 - [ ] Flex `flex-wrap`, `flex-shrink`, `flex-basis`, `align-self`, `order`
 - [ ] Flex reverse directions (`flex-direction: row-reverse`, `column-reverse`)
@@ -130,7 +136,7 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - [ ] `!default`
 - [ ] Custom properties (`--var`)
 - [ ] `background-image`, `background-repeat`, `background-position`
-- [ ] `border-radius`, `border-style`
+- [ ] `border-radius`
 - [ ] `box-shadow`, `text-shadow`
 - [ ] `opacity`
 - [ ] `transform`

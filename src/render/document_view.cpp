@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "css/simple_css.h"
 #include "text/bitmap_font.h"
 
 namespace hound::render {
@@ -146,26 +147,99 @@ void draw_line_underline(PaintContext& ctx, int x, int y, int h, int w,
   ctx.fill(gfx::Rect{x, y + h - 3, w, 1}, style.color);
 }
 
+gfx::Color border_color_for(const css::ComputedStyle& style, css::Side side) {
+  if (auto color = css::border_color(style, side)) return *color;
+  if (style.color) return *style.color;
+  return gfx::rgb(0, 0, 0);
+}
+
+void paint_border_dashes(PaintContext& ctx, const gfx::Rect& rect,
+                         bool horizontal, bool dotted, gfx::Color color) {
+  const int thickness = horizontal ? rect.h : rect.w;
+  const int length = horizontal ? rect.w : rect.h;
+  const int dash = std::max(1, dotted ? thickness : thickness * 2);
+  const int gap = dotted ? dash : std::max(1, thickness);
+  for (int pos = 0; pos < length;) {
+    const int seg = std::min(dash, length - pos);
+    if (horizontal) {
+      ctx.fill(gfx::Rect{rect.x + pos, rect.y, seg, rect.h}, color);
+    } else {
+      ctx.fill(gfx::Rect{rect.x, rect.y + pos, rect.w, seg}, color);
+    }
+    pos += dash + gap;
+  }
+}
+
+void paint_border_double(PaintContext& ctx, const gfx::Rect& rect,
+                         bool horizontal, gfx::Color color) {
+  const int thickness = horizontal ? rect.h : rect.w;
+  if (thickness < 3) {
+    ctx.fill(rect, color);
+    return;
+  }
+  const int gap = std::max(1, thickness / 3);
+  const int lane = (thickness - gap) / 2;
+  if (horizontal) {
+    ctx.fill(gfx::Rect{rect.x, rect.y, rect.w, lane}, color);
+    ctx.fill(gfx::Rect{rect.x, rect.y + rect.h - lane, rect.w, lane}, color);
+  } else {
+    ctx.fill(gfx::Rect{rect.x, rect.y, lane, rect.h}, color);
+    ctx.fill(gfx::Rect{rect.x + rect.w - lane, rect.y, lane, rect.h}, color);
+  }
+}
+
+void paint_border_side(PaintContext& ctx, const css::ComputedStyle& style,
+                       css::Side side, const gfx::Rect& rect, bool horizontal) {
+  const int thickness = horizontal ? rect.h : rect.w;
+  if (thickness <= 0) return;
+
+  const auto border_style = css::border_style(style, side);
+  if (border_style == css::BorderStyle::None) return;
+  const gfx::Color color = border_color_for(style, side);
+
+  switch (border_style) {
+    case css::BorderStyle::Dashed:
+      paint_border_dashes(ctx, rect, horizontal, false, color);
+      break;
+    case css::BorderStyle::Dotted:
+      paint_border_dashes(ctx, rect, horizontal, true, color);
+      break;
+    case css::BorderStyle::Double:
+      paint_border_double(ctx, rect, horizontal, color);
+      break;
+    case css::BorderStyle::Solid:
+    case css::BorderStyle::None:
+    default:
+      ctx.fill(rect, color);
+      break;
+  }
+}
+
 // Draw one box's background/border decorations (no recursion).
-void paint_box_decorations(PaintContext& ctx, const layout::Box& box) {
+void paint_box_decorations(PaintContext& ctx, const layout::Box& box,
+                           const layout::Box* propagated_background) {
   if (box.display == layout::BoxDisplay::None) return;
 
-  if (box.style.background_color) {
-    ctx.fill(box.padding_box, *box.style.background_color);
+  if (box.style.background_color && &box != propagated_background) {
+    ctx.fill(box.border_box, *box.style.background_color);
   }
 
-  int bw = 0;
-  if (box.style.border_width) {
-    const auto& len = *box.style.border_width;
-    if (!len.is_auto && !len.percent) bw = static_cast<int>(len.value);
-  }
-  if (box.style.border_color && bw > 0) {
-    const gfx::Rect pb = box.padding_box;
-    ctx.fill(gfx::Rect{pb.x - bw, pb.y - bw, pb.w + 2 * bw, bw}, *box.style.border_color);
-    ctx.fill(gfx::Rect{pb.x - bw, pb.y + pb.h, pb.w + 2 * bw, bw}, *box.style.border_color);
-    ctx.fill(gfx::Rect{pb.x - bw, pb.y, bw, pb.h}, *box.style.border_color);
-    ctx.fill(gfx::Rect{pb.x + pb.w, pb.y, bw, pb.h}, *box.style.border_color);
-  }
+  const auto& bb = box.border_box;
+  const int bt = css::border_width(box.style, css::Side::Top, bb.w);
+  const int br = css::border_width(box.style, css::Side::Right, bb.w);
+  const int bottom_width = css::border_width(box.style, css::Side::Bottom, bb.w);
+  const int bl = css::border_width(box.style, css::Side::Left, bb.w);
+  if (bt + br + bottom_width + bl <= 0) return;
+
+  paint_border_side(ctx, box.style, css::Side::Top,
+                    gfx::Rect{bb.x, bb.y, bb.w, bt}, true);
+  paint_border_side(ctx, box.style, css::Side::Bottom,
+                    gfx::Rect{bb.x, bb.y + bb.h - bottom_width, bb.w, bottom_width}, true);
+  paint_border_side(ctx, box.style, css::Side::Left,
+                    gfx::Rect{bb.x, bb.y + bt, bl, bb.h - bt - bottom_width}, false);
+  paint_border_side(ctx, box.style, css::Side::Right,
+                    gfx::Rect{bb.x + bb.w - br, bb.y + bt, br, bb.h - bt - bottom_width},
+                    false);
 }
 
 void outline(PaintContext& ctx, const gfx::Rect& r, gfx::Color color) {
@@ -197,23 +271,26 @@ void paint_debug_lines(PaintContext& ctx, const layout::Box& box) {
   for (const auto& child : box.children) paint_debug_lines(ctx, *child);
 }
 
+const layout::Box* find_box(const layout::Box& box, std::string_view tag) {
+  if (box.tag == tag) return &box;
+  for (const auto& child : box.children) {
+    if (auto* found = find_box(*child, tag)) return found;
+  }
+  return nullptr;
+}
+
 // Recursively paint a block box: decorations, its flowed line boxes (text
-// runs), <hr> rules, then block children. Inline children are rendered through
-// their parent's line boxes, so they are not recursed into here.
-void paint_tree(PaintContext& ctx, const layout::Box& box) {
+// runs), then block children. Inline children are rendered through their
+// parent's line boxes, so they are not recursed into here.
+void paint_tree(PaintContext& ctx, const layout::Box& box,
+                const layout::Box* propagated_background) {
   if (box.display == layout::BoxDisplay::None) return;
-  paint_box_decorations(ctx, box);
+  paint_box_decorations(ctx, box, propagated_background);
   // Inline boxes are rendered through their parent block's line-box runs.
   if (box.display == layout::BoxDisplay::Inline) return;
 
   const int ox = box.content_box.x;
   const int oy = box.content_box.y;
-
-  if (box.tag == "hr") {
-    const int ry = oy;
-    ctx.fill(gfx::Rect{ox, ry, box.content_box.w, 1}, gfx::rgb(205, 210, 218));
-    return;
-  }
 
   for (const auto& lb : box.line_boxes) {
     const int line_top = oy + lb.y;
@@ -244,7 +321,7 @@ void paint_tree(PaintContext& ctx, const layout::Box& box) {
   for (const auto& child : box.children) {
     if (child->display == layout::BoxDisplay::Block ||
         child->display == layout::BoxDisplay::Flex) {
-      paint_tree(ctx, *child);
+      paint_tree(ctx, *child, propagated_background);
     }
   }
 }
@@ -334,9 +411,26 @@ void paint_document(platform::SdlPlatform& platform,
                     int scroll_y,
                     const FontContext& fonts) {
   PaintContext ctx(platform, fonts, area, scroll_y, paint_options_from_env());
-  platform.fill_rect(area, gfx::rgb(250, 250, 248));
 
-  paint_tree(ctx, doc.root);
+  // CSS background propagation: the root element's background paints the
+  // canvas; if it is transparent, fall back to body. The source box's own
+  // background is suppressed because the canvas fill already covers it.
+  const layout::Box* propagated_background = nullptr;
+  if (const auto* html = find_box(doc.root, "html")) {
+    if (html->style.background_color) propagated_background = html;
+  }
+  if (!propagated_background) {
+    if (const auto* body = find_box(doc.root, "body")) {
+      if (body->style.background_color) propagated_background = body;
+    }
+  }
+  const gfx::Color canvas_color =
+      propagated_background && propagated_background->style.background_color
+          ? *propagated_background->style.background_color
+          : gfx::rgb(250, 250, 248);
+  platform.fill_rect(area, canvas_color);
+
+  paint_tree(ctx, doc.root, propagated_background);
 
   if (doc.root.children.empty() && doc.root.line_boxes.empty()) {
     draw_bitmap_text(platform, "(empty document)", area.x + kContentPadding,
