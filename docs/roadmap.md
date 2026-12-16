@@ -119,7 +119,8 @@ tokenize correctly; `ident(` becomes a Function token; reachable comments and
 - [ ] Float text wrap-around (floats are positioned but inline text doesn't wrap around them)
 - [ ] Negative margins
 - [ ] `float: none` override
-- [ ] Flex `flex-wrap`, `flex-shrink`, `flex-basis`, `align-self`, `order`
+- [x] Flex `flex-wrap` (row direction — multi-line wrapping, per-line grow, lines stacked on the cross axis)
+- [ ] Flex `flex-shrink`, `flex-basis`, `align-self`, `order`, reverse directions, column-direction wrap
 - [ ] Flex reverse directions (`flex-direction: row-reverse`, `column-reverse`)
 - [ ] Flex baseline alignment
 - [ ] CSS Grid layout

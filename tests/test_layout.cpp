@@ -102,11 +102,41 @@ static void test_box_sizing_percent_border_box() {
     }
 }
 
+// flex-wrap: wrap — items that don't fit the container width move to a new
+// line. 200px container with three 100px items => two per line, two lines.
+static void test_flex_wrap() {
+    std::cout << "test_flex_wrap" << std::endl;
+    auto dl = layout_html(
+        "<div style=\"display:flex; flex-wrap:wrap; width:200px\">"
+        "<div style=\"width:100px; height:20px\">a</div>"
+        "<div style=\"width:100px; height:20px\">b</div>"
+        "<div style=\"width:100px; height:20px\">c</div>"
+        "</div>",
+        500);
+    const layout::Box* c = find_box(dl.root, "div");  // the flex container
+    CHECK(c != nullptr);
+    if (!c || c->children.size() != 3) {
+        CHECK(c != nullptr && c->children.size() == 3);
+        return;
+    }
+    const layout::Box* a = c->children[0].get();
+    const layout::Box* b = c->children[1].get();
+    const layout::Box* d = c->children[2].get();
+    // a and b share the first line; c wraps to a second line below.
+    CHECK(a->content_box.y == b->content_box.y);
+    CHECK(d->content_box.y > a->content_box.y);
+    // Within a line, items sit side by side.
+    CHECK(a->content_box.x < b->content_box.x);
+    // Two lines make the container taller than a single item.
+    CHECK(c->content_box.h > a->content_box.h);
+}
+
 int main() {
     std::cout << "=== layout tests ===" << std::endl;
     test_box_sizing_content_box();
     test_box_sizing_border_box();
     test_box_sizing_percent_border_box();
+    test_flex_wrap();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;
         return 1;

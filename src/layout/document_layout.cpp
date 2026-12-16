@@ -371,27 +371,97 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
                        ? resolve_content_width(*items[i], content_w)
                        : max_content_width(*items[i], metrics);
     }
-    int used = main_gap * (n - 1);
-    for (int b : main_sz) used += b;
-    const int free_space = content_w - used;
-    if (free_space > 0 && total_grow > 0) {
-      for (int i = 0; i < n; ++i) {
-        main_sz[i] += static_cast<int>(free_space * items[i]->style.flex_grow / total_grow);
+
+    if (box.style.flex_wrap == css::FlexWrap::NoWrap) {
+      int used = main_gap * (n - 1);
+      for (int b : main_sz) used += b;
+      const int free_space = content_w - used;
+      if (free_space > 0 && total_grow > 0) {
+        for (int i = 0; i < n; ++i) {
+          main_sz[i] += static_cast<int>(free_space * items[i]->style.flex_grow / total_grow);
+        }
       }
+      // Lay items out at their main width; cross size = resulting height.
+      int max_cross = 0;
+      for (int i = 0; i < n; ++i) {
+        layout_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i]);
+        cross_sz[i] = items[i]->border_box.h;
+        max_cross = std::max(max_cross, cross_sz[i]);
+      }
+      int container_cross = max_cross;
+      if (!box.style.height.is_auto && !box.style.height.percent) {
+        container_cross = static_cast<int>(box.style.height.value);
+      }
+      position_flex_items(box, items, main_sz, cross_sz, content_w, container_cross,
+                          content_x, content_y, main_gap, is_row);
+      return container_cross;
     }
-    // Lay items out at their main width; cross size = resulting height.
-    int max_cross = 0;
-    for (int i = 0; i < n; ++i) {
-      layout_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i]);
-      cross_sz[i] = items[i]->border_box.h;
-      max_cross = std::max(max_cross, cross_sz[i]);
+
+    // flex-wrap: wrap — greedily break items into lines that fit content_w,
+    // then lay out and position each line, stacking the lines on the cross
+    // axis. (Row direction only; column wrap is a follow-up.)
+    std::vector<std::vector<int>> lines;
+    {
+      std::vector<int> cur;
+      int cur_used = 0;
+      for (int i = 0; i < n; ++i) {
+        const int ml = resolve_side(items[i]->style.margin.left, content_w, 0);
+        const int mr = resolve_side(items[i]->style.margin.right, content_w, 0);
+        const int footprint = main_sz[i] + ml + mr;
+        const int needed = cur.empty() ? footprint : cur_used + main_gap + footprint;
+        if (!cur.empty() && needed > content_w) {
+          lines.push_back(cur);
+          cur.clear();
+          cur_used = 0;
+        }
+        cur.push_back(i);
+        cur_used += (cur.size() > 1 ? main_gap : 0) + footprint;
+      }
+      if (!cur.empty()) lines.push_back(cur);
     }
-    int container_cross = max_cross;
+
+    int line_cross = content_y;
+    for (auto& line : lines) {
+      // Distribute free space within this line via flex-grow.
+      double line_grow = 0;
+      int line_used = main_gap * (static_cast<int>(line.size()) - 1);
+      for (int idx : line) {
+        line_grow += items[idx]->style.flex_grow;
+        line_used += main_sz[idx];
+      }
+      const int line_free = content_w - line_used;
+      if (line_free > 0 && line_grow > 0) {
+        for (int idx : line) {
+          main_sz[idx] +=
+              static_cast<int>(line_free * items[idx]->style.flex_grow / line_grow);
+        }
+      }
+      // Lay out this line's items at the line's cross offset.
+      int line_max_cross = 0;
+      for (int idx : line) {
+        layout_box(*items[idx], main_sz[idx], content_x, line_cross, metrics, main_sz[idx]);
+        cross_sz[idx] = items[idx]->border_box.h;
+        line_max_cross = std::max(line_max_cross, cross_sz[idx]);
+      }
+      // Position items within the line (justify-content on main, align-items
+      // on cross) — reuses the single-line placer.
+      std::vector<Box*> line_items;
+      std::vector<int> line_main, line_crossv;
+      line_items.reserve(line.size());
+      for (int idx : line) {
+        line_items.push_back(items[idx]);
+        line_main.push_back(main_sz[idx]);
+        line_crossv.push_back(cross_sz[idx]);
+      }
+      position_flex_items(box, line_items, line_main, line_crossv, content_w,
+                          line_max_cross, content_x, line_cross, main_gap, is_row);
+      line_cross += line_max_cross;
+    }
+
+    int container_cross = line_cross - content_y;
     if (!box.style.height.is_auto && !box.style.height.percent) {
       container_cross = static_cast<int>(box.style.height.value);
     }
-    position_flex_items(box, items, main_sz, cross_sz, content_w, container_cross,
-                        content_x, content_y, main_gap, is_row);
     return container_cross;
   }
 
@@ -808,6 +878,7 @@ static css::ComputedStyle css_style_from_resolver(
     out.column_gap = gfx::Length{static_cast<double>(s.column_gap.value), false, false};
   }
   out.flex_grow = s.flex_grow;
+  out.flex_wrap = s.flex_wrap;
   
   out.float_ = (s.float_ == css::Float::Left) ? css::Float::Left
               : (s.float_ == css::Float::Right) ? css::Float::Right

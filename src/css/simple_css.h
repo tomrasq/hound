@@ -63,6 +63,7 @@ struct ComputedStyle {
 
   // Flexbox (container properties + per-item flex-grow).
   FlexDirection flex_direction = FlexDirection::Row;
+  FlexWrap flex_wrap = FlexWrap::NoWrap;
   JustifyContent justify_content = JustifyContent::FlexStart;
   AlignItems align_items = AlignItems::Stretch;
   std::optional<gfx::Length> row_gap;

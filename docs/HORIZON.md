@@ -120,8 +120,12 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [ ] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
   `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
 - [ ] D.3 Float text wrap-around (line boxes around floats).
-- [ ] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
-  `align-self`, `order`, reverse directions.
+- [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
+  `align-self`, `order`, reverse directions. *(Row-direction `flex-wrap` done —
+  items break into lines that fit the container width, per-line flex-grow,
+  lines stacked on the cross axis; reuses the single-line placer per line.
+  Covered by `tests/test_layout.cpp`. Remaining: flex-shrink/basis, align-self,
+  order, reverse, column wrap, align-content.)*
 - [ ] D.5 Tables (`table-cell` auto layout is its own mini-project).
 - [ ] D.6 Grid (last — biggest layout item).
 
