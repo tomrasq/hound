@@ -26,3 +26,25 @@ target_link_libraries(test_layout_fuzz
 
 add_test(NAME test_layout_fuzz COMMAND test_layout_fuzz)
 set_tests_properties(test_layout_fuzz PROPERTIES TIMEOUT 180)
+
+# Layout box-model unit tests (deterministic geometry assertions). Same
+# direct-compilation setup as the fuzz harness, plus hound_html to build the
+# DOM from an HTML fragment.
+add_executable(test_layout
+    test_layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/layout/document_layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/css/simple_css.cpp
+)
+
+target_include_directories(test_layout PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_layout
+    hound_html
+    hound_css_parser
+    hound_css_resolver
+    hound_dom
+)
+
+add_test(NAME test_layout COMMAND test_layout)

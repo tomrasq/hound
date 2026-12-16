@@ -59,6 +59,7 @@ struct ComputedStyle {
   EdgeValues<BorderStyle> border_styles;
   std::optional<ListStyleType> list_style_type; // inherits
   std::optional<Display> display; // nullopt => use the tag-name default
+  BoxSizing box_sizing = BoxSizing::ContentBox;
 
   // Flexbox (container properties + per-item flex-grow).
   FlexDirection flex_direction = FlexDirection::Row;

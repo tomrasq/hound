@@ -118,14 +118,26 @@ static int resolve_content_width(const Box& box, int containing_width) {
   const int bl = css::border_width(box.style, css::Side::Left, containing_width);
   const int br = css::border_width(box.style, css::Side::Right, containing_width);
   if (box.style.width.is_auto) {
+    // Auto width fills the containing block identically under both box-sizing
+    // models, so no border-box adjustment here.
     int w = containing_width - ml - mr - pl - pr - bl - br;
     if (w < 0) w = 0;
     return w;
   }
+  int w;
   if (box.style.width.percent) {
-    return static_cast<int>(containing_width * box.style.width.value / 100.0);
+    w = static_cast<int>(containing_width * box.style.width.value / 100.0);
+  } else {
+    w = static_cast<int>(box.style.width.value);
   }
-  return static_cast<int>(box.style.width.value);
+  // box-sizing: border-box — the specified width *includes* padding and
+  // border, so the content width is that value minus them. (Under the default
+  // content-box, width is already the content width.)
+  if (box.style.box_sizing == css::BoxSizing::BorderBox) {
+    w -= pl + pr + bl + br;
+    if (w < 0) w = 0;
+  }
+  return w;
 }
 
 // First pass: resolve content-box widths for every block box (widths depend
@@ -734,6 +746,7 @@ static css::ComputedStyle css_style_from_resolver(
   
   out.width = len(s.width);
   out.height = len(s.height);
+  out.box_sizing = s.box_sizing;
   
   // Edge order in the engine and the DTO: top, right, bottom, left
   static const css::Side sides[4] = {css::Side::Top, css::Side::Right,

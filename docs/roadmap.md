@@ -128,7 +128,7 @@ tokenize correctly; `ident(` becomes a Function token; reachable comments and
 - [ ] `position: absolute` / `fixed` / `relative` / `sticky`
 - [ ] `z-index` / stacking contexts
 - [ ] `overflow` (scroll/clip)
-- [ ] `box-sizing: border-box`
+- [x] `box-sizing: border-box` (content + percent widths; layout unit-tested)
 - [ ] `width: auto` shrink-to-fit for non-block elements
 - [ ] `height: auto` for blocks with only inline content (currently works via line boxes)
 

@@ -112,8 +112,11 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [ ] C.6 More colors (`hsl()`, later `color-mix()`), `border-radius` parsing.
 
 ### Phase D — Layout completeness
-- [ ] D.1 `box-sizing: border-box`; negative margins; `overflow`
-  hidden/scroll/clip (+ scrollbars later).
+- [~] D.1 `box-sizing: border-box`; negative margins; `overflow`
+  hidden/scroll/clip (+ scrollbars later). *(box-sizing done — content +
+  percent widths resolve through the bridge into `resolve_content_width`;
+  new `tests/test_layout.cpp` asserts content/border box geometry. Remaining:
+  negative margins, overflow.)*
 - [ ] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
   `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
 - [ ] D.3 Float text wrap-around (line boxes around floats).
