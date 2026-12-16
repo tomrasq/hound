@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cxxabi.h>
+#include <execinfo.h>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -29,6 +31,51 @@
 
 namespace hound::browser {
 namespace {
+
+// Temporary diagnostic: print a backtrace when std::terminate is called
+// (e.g. uncaught std::bad_alloc) so we can locate the crashing allocation.
+void print_backtrace() {
+  void* buffer[64];
+  const int n = backtrace(buffer, 64);
+  char** symbols = backtrace_symbols(buffer, n);
+  std::cerr << "\n=== hound: terminate() backtrace ===\n";
+  for (int i = 1; i < n; ++i) {  // skip print_backtrace itself
+    // Demangle C++ symbol if possible.
+    char* sym = symbols ? symbols[i] : nullptr;
+    if (sym) {
+      // Find the '(' mangled name start.
+      char* begin = nullptr;
+      for (char* p = sym; *p; ++p) {
+        if (*p == '(') { begin = p + 1; break; }
+      }
+      if (begin) {
+        char* end = begin;
+        for (; *end && *end != '+' && *end != ')'; ++end) {}
+        if (*end == '+') { *end = '\0'; }
+        int status = 0;
+        char* demangled = abi::__cxa_demangle(begin, nullptr, nullptr, &status);
+        if (demangled && status == 0) {
+          std::cerr << "  " << demangled << "\n";
+          free(demangled);
+        } else {
+          std::cerr << "  " << begin << "\n";
+        }
+      } else {
+        std::cerr << "  " << sym << "\n";
+      }
+    }
+  }
+  std::cerr << "=== end backtrace ===\n\n";
+  free(symbols);
+}
+
+void install_terminate_handler() {
+  std::set_terminate([]() {
+    std::cerr << "hound: std::terminate called (likely uncaught std::bad_alloc)\n";
+    print_backtrace();
+    std::abort();
+  });
+}
 
 hound::render::FontContext g_fonts;
 std::shared_ptr<const hound::text::Font> g_ui_font;
@@ -68,11 +115,19 @@ std::string welcome_html() {
 )HTML";
 }
 
+// Upper bound on a single file read so a huge local resource can't exhaust
+// memory (~10MB matches the network fetch cap).
+constexpr std::size_t kMaxReadFileBytes = 10 * 1024 * 1024;
+
 std::optional<std::string> read_file(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {
     return std::nullopt;
   }
+  file.seekg(0, std::ios::end);
+  const auto file_size = static_cast<std::size_t>(file.tellg());
+  file.seekg(0, std::ios::beg);
+  if (file_size > kMaxReadFileBytes) return std::nullopt;
   return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
@@ -533,6 +588,7 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
 } // namespace
 
 int run() {
+  install_terminate_handler();
   std::string error;
   auto platform = platform::SdlPlatform::create(
       platform::WindowConfig{"hound", 1280, 800, true}, error);
