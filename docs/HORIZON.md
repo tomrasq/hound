@@ -1,0 +1,151 @@
+# Hound Horizon — Gap Analysis & Road to a Real Browser Engine
+
+**Purpose:** the single reference document for "how far are we from Gecko, and
+what stands in the way." Any agent or contributor should read this first to
+keep sight of the horizon. It is a living document: update phase statuses as
+work lands, and link new plans back here.
+
+**Last reviewed:** 2026-12-16 (after `94d52da` — CSS engine, on top of tag
+`v0.1-proto`).
+
+---
+
+## 1. Scale check
+
+Hound is ~12,000 LOC (`src/` ≈ 8.7k + `css_engine/` ≈ 3.4k). Gecko is in the
+*millions*. Honest framing: we are at the **foundation stage every real engine
+also started from** (the "Browser Engineering" tutorial tier). The architecture
+is already right — pipeline, pure layers, isolated effects — and that is the
+part that is expensive to retrofit.
+
+Rough estimate: **~20% of "renders static content pages correctly," ~5% of
+"runs the modern web."**
+
+---
+
+## 2. State of the tree (verified at review time)
+
+| Area | State | Module |
+|---|---|---|
+| Window/UI | SDL2 window, URL bar, history, status bar, themes | `platform/`, `ui/`, `browser/` |
+| Networking | libcurl fetch, redirects, `about:`/`file:`/`http(s)`, external stylesheet fetch | `net/`, `url/` |
+| HTML | Tokenizer → DOM: void/rawtext elements, entities, UTF-8, comments | `html/` |
+| DOM | Node tree, parent pointers, attributes — standalone lib (`hound_dom`) | `dom/` |
+| CSS (legacy, wired into browser) | Selectors, specificity + rightmost-keyword index, cascade, ~40 properties, flex props, floats | `css/simple_css.cpp` |
+| CSS (new, tests green, NOT yet wired) | Spec-ordered strict tokenizer, recursive-descent parser (selectors, at-rules, multi-part values, specificity, `!important` parse), style resolver, 6/6 tests | `css_engine/` |
+| Layout | Block/inline/flex boxes, margin collapse, line boxes with word-wrap, flexbox, floats (position only), percent sizes | `layout/` |
+| Text | FreeType via fontconfig, weight matching, CSS font-size scaling, baseline metrics, alpha-blended runs, bitmap fallback | `text/` |
+| Paint | Phases 0–2: `PaintContext`, debug overlays, per-side borders, bg propagation, list markers, `<hr>`, continuous inline decorations | `render/` |
+
+### Known gaps in the tree itself
+
+- **Lost in the `v0.1-proto` revert** (recoverable via `git cherry-pick` from
+  reflog while the objects live): all `std::bad_alloc` hardening (fetch/image/
+  file/URL caps, `operator new` guard, terminate handler) and the Phase-3
+  image commit `7684a84`.
+- **Two CSS engines coexist.** `css_engine/` is built and tested but the
+  browser still runs `src/css/simple_css`. Retiring the legacy engine is
+  Phase A.2 and has a deadline.
+
+---
+
+## 3. The road ahead (phases, ordered by dependency)
+
+Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
+`[~]` in progress, `[x]` done.
+
+### Phase A — Consolidate & harden (no new features)
+- [x] A.1 Re-apply lost hardening: fetch body cap (~10 MB), image decode cap
+  (4096²), file-read caps, URL/href length caps, `operator new` guard +
+  terminate handler with backtrace.
+- [ ] A.2 Retire `src/css/`: wire `css_engine` + resolver into `browser/` and
+  `layout/`; keep rightmost-selector indexing for large sites; delete the old
+  engine. One CSS truth.
+- [ ] A.3 Test infrastructure for `css_engine`: fuzz/property tests,
+  WPT-derived fixtures, `ctest` integration.
+- [x] A.4 Docs audit: this document, plus updates to `architecture.md`,
+  `roadmap.md`, `painting-plan.md`, `PROTOCOL.md`.
+
+### Phase B — HTML5 parsing completeness
+- [ ] B.1 Tree-construction error recovery (implied end tags, stray content)
+  instead of the minimal parser.
+- [ ] B.2 `charset`/encoding detection, `<base href>`, full entity table.
+
+### Phase C — CSS completeness (the big one for "looks right")
+- [ ] C.1 UA stylesheet + real cascade (origin → `!important` inversion →
+  specificity → order) in the resolver.
+- [ ] C.2 `@media` evaluation (viewport width/height, orientation) and
+  `@import` fetching. (Parsing already exists in `css_engine`.)
+- [ ] C.3 Shorthand expansion: `border`, `margin`, `padding`, `font`,
+  `background`.
+- [ ] C.4 `calc()`, `var()`/custom properties, `min()/max()/clamp()`
+  evaluation. (Tokenizing/parsing already exists.)
+- [ ] C.5 Pseudo-class matching (`:hover/:active/:focus` need Phase G events;
+  `:first-child`, `:nth-child`, `:not/:is/:where` matching) and
+  `::before/::after` materialized as anonymous boxes.
+- [ ] C.6 More colors (`hsl()`, later `color-mix()`), `border-radius` parsing.
+
+### Phase D — Layout completeness
+- [ ] D.1 `box-sizing: border-box`; negative margins; `overflow`
+  hidden/scroll/clip (+ scrollbars later).
+- [ ] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
+  `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
+- [ ] D.3 Float text wrap-around (line boxes around floats).
+- [ ] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
+  `align-self`, `order`, reverse directions.
+- [ ] D.5 Tables (`table-cell` auto layout is its own mini-project).
+- [ ] D.6 Grid (last — biggest layout item).
+
+### Phase E — Images & graphics (painting-plan Phases 3–4)
+- [ ] E.1 `<img>`: image box with intrinsic size, loader/cache keyed by URL,
+  vendored decoder (stb_image), `alt` fallback. (Lost commit `7684a84` is a
+  starting point if recoverable.)
+- [ ] E.2 `background-image` with repeat/position/size basics.
+- [ ] E.3 `border-radius`, `box-shadow`/`text-shadow`, `opacity`, linear
+  gradients, overflow clipping.
+
+### Phase F — Text & fonts
+- [ ] F.1 Font-family fallback chain (per-glyph), `font-style: italic`
+  (synthesized slant first), `letter-spacing`/`word-spacing`,
+  `text-transform`, `white-space: pre/pre-wrap`, `text-align: justify`.
+- [ ] F.2 HarfBuzz shaping (kerning/ligatures/complex scripts) — first *new*
+  dependency; decide vendored-vs-system per project rules. Bidi and CJK line
+  breaking after that.
+
+### Phase G — Interactivity (renderer → browser)
+- [ ] G.1 Event loop refactor: non-blocking fetch, input queue, repaint
+  scheduling (currently blocks the UI thread).
+- [ ] G.2 Event dispatch + hit-testing → `:hover/:active/:focus`, link
+  navigation on click.
+- [ ] G.3 Form controls: `<input>`, `<button>`, `<select>`, `<textarea>`
+  (rendering + focus + submission-free state).
+- [ ] G.4 JS engine: QuickJS(-ng), DOM/CSSOM bindings, event listeners,
+  timers. The single largest remaining chunk after Grid.
+
+### Phase H — Networking & security
+- [ ] H.1 Cookies + cookie jar, memory/disk cache, `Content-Type` charset.
+- [ ] H.2 Same-origin policy, CSP basics, mixed-content rules; resource
+  limits everywhere (extends A.1).
+
+### Phase I — Performance & correctness at scale
+- [ ] I.1 Style/layout invalidation (re-layout only dirty subtrees),
+  display-list retained mode (PROTOCOL §5), optional GPU backend.
+- [ ] I.2 Track **WPT score** as the objective "how close to Gecko" metric —
+  the only honest yardstick, and it makes Phase C/D work verifiable.
+
+### Stretch (beyond "featherweight", keep off the critical path)
+- Accessibility tree, service workers, WebSockets, HTTP/2+, multi-column,
+  Shadow DOM — explicitly *not* Gecko-parity goals.
+
+---
+
+## 4. The one-paragraph answer
+
+We have a working vertical slice — URL in, pixels out — with block/inline/flex
+layout, real typography, and decorations, plus a spec-compliant
+CSS tokenizer/parser/resolver that is the most Gecko-like component in the
+tree. What separates us from Gecko is not any one algorithm but *breadth ×
+completeness × interactivity*: full HTML5 tree construction, the whole CSS
+feature surface, positioned layout and stacking, images, shaping, events, and
+a JS engine. Phases A–C get us to "renders most non-JS content sites
+convincingly," which for a featherweight engine is a very good place to be.

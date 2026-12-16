@@ -3,6 +3,9 @@
 This document tracks the browser's current state and what remains to be built.
 Goal: a lightweight, modular, Gecko-like browser engine — no quirks mode, no legacy baggage, featherweight but full-featured.
 
+The big-picture gap analysis ("how far from Gecko, and in what order do we
+close it") lives in [HORIZON.md](HORIZON.md) — read it first; phase IDs (A.1,
+C.2, …) referenced below point there.
 Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 
 ## Architecture Principles
@@ -37,7 +40,7 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - UTF-8 text nodes
 - Comment and doctype skipping
 
-### CSS Parser & Cascade (`src/css/`)
+### CSS — Legacy Engine (`src/css/`, currently what the browser runs)
 - Tag, class (`.foo`), id (`#bar`), combined (`div.foo#bar`) selectors
 - Descendant combinators (`div p`, `.foo .bar`)
 - Specificity ranking (a,b,c) + document order tie-breaking
@@ -47,7 +50,29 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`/`text-decoration-line` (`underline`, `line-through`, `none`), `background`/`background-color`, `border`/`border-width`/`border-color`, per-side `border-*` width/color/style shorthands with `solid`/`dashed`/`dotted`/`double`, `list-style-type`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
 - Color syntax: named colors, `#rgb`/`#rrggbb`/`#rgba`/`#rrggbbaa`, `rgb()`/`rgba()` (comma and space separated, percentages)
 - Selectors: tag/class/id, combined, descendant combinators, comma-separated selector lists, universal selector `*`
+- Fetches external stylesheets (`<link rel=stylesheet>`)
 - `display:none` parsed but NOT honored from author stylesheets (sites hide content behind JS)
+- Scheduled for deletion in HORIZON.md phase A.2
+
+### CSS — New Engine (`src/css_engine/`, tests green, integration pending → A.2)
+Strict tokenizer following CSS Syntax token consumption order (whitespace and
+comments emitted as tokens; numbers scanned before delimiters so `-5px`/`.5em`
+tokenize correctly; `ident(` becomes a Function token; reachable comments and
+`<!--`/`-->`).
+- Parser: selectors (tag/class/id/attribute, combinators incl. `>` `+` `~`,
+  pseudo-class/element parsing with `:not/:is/:where/:has` args, compound
+  chaining like `div.foo#bar:hover`), specificity, comma-separated lists
+- Declarations: typed values (`CssValue` variant: Length, float, string,
+  Color…), multi-part values (`0 auto`, `url(a) format("b")`, `Arial, serif`),
+  `!important` parsed and stored, `--custom-property` idents
+- At-rules parsed: `@media`, `@supports`, `@font-face`, `@keyframes`,
+  `@layer`, `@property`, `@counter-style`, `@import` (collected, not fetched),
+  `@charset`; unknown at-rules consumed with recovery
+- Error-tolerant recovery with guaranteed progress (no infinite loops on
+  malformed input)
+- Resolver: cascade + inheritance over the DOM (shared `hound_dom`)
+- Test suite: tokenizer, stylesheet, media query, `@font-face`, specificity,
+  resolver integration — all passing
 
 ### DOM (`src/dom/`)
 - Node tree with element, text, document types
@@ -98,7 +123,7 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - [ ] Flex reverse directions (`flex-direction: row-reverse`, `column-reverse`)
 - [ ] Flex baseline alignment
 - [ ] CSS Grid layout
-- [ ] `@media` queries (currently skipped entirely)
+- [ ] `@media` evaluation (legacy engine skips them; `css_engine` parses them — wiring is A.2/C.2)
 - [ ] Tables (`<table>`, `<tr>`, `<td>`, etc.)
 - [ ] `position: absolute` / `fixed` / `relative` / `sticky`
 - [ ] `z-index` / stacking contexts
@@ -132,20 +157,21 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - [ ] `mailto:`, `tel:`, etc. schemes
 
 #### CSS
-- [ ] `@media` queries
-- [ ] `@import`
-- [ ] Pseudo-classes (`:hover`, `:focus`, `:active`, `:nth-child`, etc.)
-- [ ] Pseudo-elements (`::before`, `::after`)
-- [ ] `!important`
+- [ ] `@media` *evaluation* against the viewport (parsed by `css_engine`, applied by nobody yet — C.2)
+- [ ] `@import` fetching (parsed/collected by `css_engine`; legacy engine fetches `<link>` sheets only — C.2)
+- [ ] Pseudo-class *matching* (`:hover`, `:focus`, `:active`, `:nth-child`, … — parsed + specificity-counted by `css_engine`; `:hover`/`:focus`/`:active` also need events, G.2)
+- [ ] Pseudo-element materialization (`::before`, `::after` — parsed; anonymous boxes not created — C.5)
+- [ ] `!important` honored in the cascade (parsed + stored by `css_engine`; cascade inversion pending — C.1)
 - [ ] `!default`
-- [ ] Custom properties (`--var`)
+- [ ] Custom properties: `var()` *resolution* (idents and `var()` parse; substitution pending — C.4)
+- [ ] `calc()`/`min()`/`max()`/`clamp()` evaluation (parse as functions; no math — C.4)
 - [ ] `background-image`, `background-repeat`, `background-position`
 - [ ] `border-radius`
 - [ ] `box-shadow`, `text-shadow`
 - [ ] `opacity`
 - [ ] `transform`
 - [ ] `transition`, `animation`
-- [ ] `@keyframes`
+- [ ] `@keyframes` (parsed by `css_engine`; no animation engine consumes them)
 
 #### JS Engine
 - [ ] No JS engine integrated yet (QuickJS-ng candidate)

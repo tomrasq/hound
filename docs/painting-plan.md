@@ -134,6 +134,12 @@ Goal: render `<img>` and simple background images.
 
 **Acceptance:** a local PNG fixture renders; GitHub logos/avatars appear.
 
+**Status:** not in the tree. This was implemented once (commit `7684a84`,
+"Paint: replace content and images") but lost when history was reset to
+`v0.1-proto`. The commit object may still be recoverable via
+`git cherry-pick 7684a84` while it lives in the reflog — check before
+re-implementing from scratch. Tracked as HORIZON.md phase E.1/E.2.
+
 ---
 
 ## Phase 4 — Visual Effects
@@ -165,11 +171,14 @@ This depends on layout work (`position: absolute/fixed`, `z-index`).
 
 ## Immediate Next Steps
 
-1. Add `PaintContext` and coordinate/clip helpers with no visual change.
-2. Add font baseline metrics and fix underline/line-through placement.
-3. Add a debug box-model overlay.
-4. Implement per-side borders and border box backgrounds.
-5. Then tackle `<img>`/background images.
+Steps 1–5 of the original list (PaintContext, baseline metrics, debug
+overlay, per-side borders, border-box backgrounds) are all **done**
+(phases 0–2). The current order of work:
+
+1. Finish HORIZON.md phase A (hardening re-application, `css_engine`
+   integration into the browser) — paint depends on a single CSS truth.
+2. Then resume Phase 3 here (`<img>`/background images), checking first
+   whether lost commit `7684a84` can be cherry-picked.
 
 Each step should be a small commit, verified with the app smoke test and a local
 HTML fixture, and should update `docs/roadmap.md` when a limitation is closed.

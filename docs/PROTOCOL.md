@@ -22,6 +22,33 @@ Each layer is a pure function where practical. No layer knows about the layer af
 
 ---
 
+## Implementation status (as of `94d52da`)
+
+This document is the v0.2 *target*. Reality check, so nobody codes against
+stale assumptions (details in [HORIZON.md](HORIZON.md)):
+
+- **DOM (§1):** exists as `dom::Node` in `src/dom/node.h` (library
+  `hound_dom`), not under the `DomNode`/`DomDocument` names below. The names
+  here are the target API; reconcile during A.2 or rename the doc.
+- **CSS parser (§2):** implemented by `src/css_engine/` with deliberate
+  deviations from the sketch below — `Declaration::value` is a typed
+  `CssValue` variant (not a raw `std::string`), `SelectorComponent` carries
+  `attr_operator`/`attr_value`/`pseudo_args` and a `combinator` that includes
+  `None` (compound selectors), and `Stylesheet` also carries `at_rules`.
+  `:not/:is/:where/:has` args parse; nested-pseudo matching does not.
+- **Style resolver (§3):** `css_engine/resolver/` implements a first cascade +
+  inheritance pass; UA stylesheet, `!important` inversion, `var()`/`calc()`
+  resolution, and pseudo-element materialization are open (HORIZON C.x).
+- **Layout (§4) / Paint (§5):** implemented in `src/layout/` and
+  `src/render/`, but paint is still **direct** (no `DisplayList`
+  intermediate); the browser runs the *legacy* `src/css/` engine until
+  HORIZON A.2 wires `css_engine` in.
+- **Render backend (§6) / Hit testing (§7):** hit-testing exists over
+  line-box runs; the `RenderBackend` interface and display-list rendering are
+  targets, not current code.
+
+---
+
 ## 1. DOM Layer (`dom`)
 
 **Input:** HTML/XML string
@@ -488,8 +515,9 @@ CSS strings (UA + author + user)
 
 | Current | Target | Notes |
 |---------|--------|-------|
-| `dom::Node` | `DomNode` | Extract to `dom/` crate |
-| `css::Rule`, `StyleIndex` | `Stylesheet`, `Rule` | Extract to `css/` crate |
+| `dom::Node` | `DomNode` | Done as `hound_dom` lib; API names pending |
+| `css_engine::parser` → `Stylesheet` | `Stylesheet`, `Rule` | **Implemented** (typed values, at-rules); wire into browser (A.2) |
+| `css::Rule`, `StyleIndex` (legacy) | — | Delete after A.2; keep rightmost-selector indexing idea |
 | `build_boxes` + `compute_style` | `style_resolver` | New crate |
 | `layout_boxes` + `flow_inline` | `layout` | New crate, remove parent ptrs |
 | `paint_document` + `paint_tree` | `paint` | New crate, emit DisplayList |
