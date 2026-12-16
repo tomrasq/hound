@@ -70,14 +70,17 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   parser/matcher/`StyleIndex` are deleted; `src/css/` remains only as the
   transitional style DTO + border helpers. Resolver gained rightmost-key
   indexing, combinator-aware matching, correct inheritance, and shorthands.)*
-- [~] A.3 Test infrastructure for `css_engine`: fuzz/property tests,
-  WPT-derived fixtures, `ctest` integration. *(Done: fixed `ctest` discovery
-  — `include(CTest)` ran after `add_subdirectory(src)`, so `add_test` was never
-  registered and `ctest` found nothing; added `test_css_fuzz`, a deterministic
-  mutation/garbage fuzzer for the parser+resolver (stylesheet and inline
-  `style=""` paths) with a ctest TIMEOUT hang-backstop. It caught a real
-  tokenizer OOB read on its first run — `be6af2d`. Remaining: WPT-derived
-  fixtures, which need a decision on vendoring test data.)*
+- [~] A.3 Test infrastructure: fuzz/property tests, WPT-derived fixtures,
+  `ctest` integration. *(Done: fixed `ctest` discovery — `include(CTest)` ran
+  after `add_subdirectory(src)`, so `add_test` was never registered and `ctest`
+  found nothing. Added two deterministic mutation/garbage fuzzers, each with a
+  ctest TIMEOUT hang-backstop and `--seed`/`--iterations`/`HOUND_FUZZ_TRACE`
+  controls: `test_css_fuzz` (parser+resolver, stylesheet and inline `style=""`
+  paths — it caught a real tokenizer OOB read on its first run, `be6af2d`) and
+  `test_layout_fuzz` (drives `layout::build` — the css_style_from_resolver
+  bridge — plus `layout_boxes` geometry over a rich DOM). Soak: 250k css +
+  75k layout iterations across multiple seeds, 0 failures. Remaining: WPT-
+  derived fixtures, which need a decision on vendoring test data.)*
 - [x] A.4 Docs audit: this document, plus updates to `architecture.md`,
   `roadmap.md`, `painting-plan.md`, `PROTOCOL.md`.
 
