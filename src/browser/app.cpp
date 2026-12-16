@@ -9,12 +9,34 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <variant>
+
+// Hard cap on any single heap allocation. A corrupt page, huge attribute, or
+// runaway string build should fail with a catchable std::bad_alloc rather than
+// exhausting memory and crashing. 512MB is far above any legitimate single
+// allocation in hound (largest is a decoded 4096x4096 RGBA image = 64MB).
+static constexpr std::size_t kMaxSingleAlloc = 512ULL * 1024 * 1024;
+
+void* operator new(std::size_t size) {
+  if (size > kMaxSingleAlloc) throw std::bad_alloc();
+  return std::malloc(size);
+}
+
+void* operator new[](std::size_t size) {
+  if (size > kMaxSingleAlloc) throw std::bad_alloc();
+  return std::malloc(size);
+}
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+void operator delete[](void* ptr) noexcept { std::free(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 #include "gfx/primitives.h"
 #include "html/parser.h"
