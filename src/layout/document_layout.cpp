@@ -176,6 +176,8 @@ void prepare_flex(Box& box) {
       anon->style.line_height = src.style.line_height;
       anon->style.text_align = box.style.text_align;
       anon->style.text_decoration_underline = src.style.text_decoration_underline;
+      anon->style.text_decoration_line_through = src.style.text_decoration_line_through;
+      anon->style.text_decoration_explicit = src.style.text_decoration_explicit;
       for (auto& c : run) c->parent = anon.get();
       anon->children = std::move(run);
       kept.push_back(std::move(anon));
@@ -635,7 +637,8 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
     box->style = computed;
     box->parent = state.current_box;
     if (node.name == "a") {
-      box->style.text_decoration_underline = true;
+      // Link default decoration is applied at paint time so an author's
+      // explicit `text-decoration: none` can cancel it.
       if (const auto* href = dom::find_attr(node, "href")) {
         box->href = *href;
         local.href = *href;  // text inside this link carries the href

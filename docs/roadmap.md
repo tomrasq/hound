@@ -44,7 +44,7 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Stylesheet rules are indexed by rightmost selector for fast cascade on large sites
 - Inline `style=""` attributes take highest priority
 - Inheritance of unset properties (`color`, `font-size`, `font-weight`, `list-style-type`) from parent
-- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`, `background`/`background-color`, `border`/`border-width`/`border-color`, per-side `border-*` width/color/style shorthands with `solid`/`dashed`/`dotted`/`double`, `list-style-type`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
+- Properties: `color`, `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`, `text-decoration`/`text-decoration-line` (`underline`, `line-through`, `none`), `background`/`background-color`, `border`/`border-width`/`border-color`, per-side `border-*` width/color/style shorthands with `solid`/`dashed`/`dotted`/`double`, `list-style-type`, `margin`/`margin-*`, `padding`/`padding-*`, `width`, `height`, `display` (block/inline/inline-block/flex/grid/none), flex properties (`flex-direction`, `justify-content`, `align-items`, `gap`, `flex-grow`, `flex`), `float`
 - Color syntax: named colors, `#rgb`/`#rrggbb`/`#rgba`/`#rrggbbaa`, `rgb()`/`rgba()` (comma and space separated, percentages)
 - Selectors: tag/class/id, combined, descendant combinators, comma-separated selector lists, universal selector `*`
 - `display:none` parsed but NOT honored from author stylesheets (sites hide content behind JS)
@@ -72,6 +72,7 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Font caching by (family, weight, pixel_size)
 - Font-weight: regular/bold/etc. via fontconfig weight matching
 - Font-size: CSS `font-size` controls rendered glyph size
+- Font ascent/descent/baseline metrics for baseline-relative decorations
 - UTF-8 text decoding
 - Alpha-blended glyph rendering (horizontal run optimization)
 - Bitmap font fallback if FreeType fails
@@ -83,6 +84,9 @@ Painting work is tracked separately in [painting-plan.md](painting-plan.md).
 - Per-side border widths/colors/styles (`solid`, `dashed`, `dotted`, `double`)
 - `<hr>` painted from UA/default border and margin styling
 - List markers for `disc`, `circle`, `square`, and decimal lists
+- Baseline-relative `text-decoration: underline` and `line-through`
+- Continuous inline backgrounds/borders across adjacent text runs
+- Explicit `text-decoration: none` cancels inherited decorations and link defaults
 
 ### Not Yet Implemented (Roadmap)
 

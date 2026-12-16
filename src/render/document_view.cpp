@@ -18,6 +18,7 @@ struct Style {
   gfx::Color color{0, 0, 0, 255};
   int line_gap = 6;
   bool underline = false;
+  bool line_through = false;
   std::optional<gfx::Color> background;
   css::TextAlign text_align = css::TextAlign::Left;
   std::optional<gfx::Length> line_height;
@@ -26,18 +27,21 @@ struct Style {
   int font_weight = 400;            // CSS font-weight, for FreeType face selection
 };
 
-// Build a paint Style from an inline box's resolved style. Links always render
-// in the default link blue + underline so they stay recognizable regardless of
-// author stylesheet colors.
+// Build a paint Style from an inline box's resolved style. Links get the
+// default link blue + underline unless the author explicitly styled a
+// decoration (including `text-decoration: none`).
 Style style_for_box(const layout::Box& b) {
   Style s;
-  if (!b.href.empty()) {
+  if (!b.href.empty() && !b.style.color) {
     s.color = gfx::rgb(0, 102, 204);
+  }
+  if (b.style.color) s.color = *b.style.color;
+  if (!b.href.empty() && !b.style.text_decoration_explicit) {
     s.underline = true;
   } else {
-    if (b.style.color) s.color = *b.style.color;
     s.underline = b.style.text_decoration_underline;
   }
+  s.line_through = b.style.text_decoration_line_through;
   s.font_weight = b.style.font_weight.value_or(400);
   s.background = b.style.background_color;
   s.text_align = b.style.text_align;
@@ -87,13 +91,17 @@ void draw_bitmap_text(platform::SdlPlatform& platform,
   }
 }
 
+const text::Font* font_for(const FontContext& fonts, const Style& style) {
+  return fonts.for_family(style.font_family, style.font_weight,
+                          style.font_size_px.value_or(16));
+}
+
 void draw_text_any(PaintContext& ctx,
                    std::string_view text,
                    int x,
                    int y,
                    const Style& style) {
-  const text::Font* font = ctx.fonts().for_family(style.font_family, style.font_weight,
-                                                  style.font_size_px.value_or(16));
+  const text::Font* font = font_for(ctx.fonts(), style);
   if (font) {
     auto draw_rect = [&](const gfx::Rect& rect, gfx::Color c) { ctx.platform().fill_rect(rect, c); };
     font->draw(draw_rect, text, x, y, style.color);
@@ -104,8 +112,7 @@ void draw_text_any(PaintContext& ctx,
 }
 
 int text_width_any(const FontContext& fonts, std::string_view text, const Style& style) {
-  const text::Font* font = fonts.for_family(style.font_family, style.font_weight,
-                                            style.font_size_px.value_or(16));
+  const text::Font* font = font_for(fonts, style);
   if (font) {
     return font->measure(text);
   }
@@ -113,8 +120,7 @@ int text_width_any(const FontContext& fonts, std::string_view text, const Style&
 }
 
 int line_height_any(const FontContext& fonts, const Style& style) {
-  const text::Font* font = fonts.for_family(style.font_family, style.font_weight,
-                                            style.font_size_px.value_or(16));
+  const text::Font* font = font_for(fonts, style);
   // Custom line-height overrides font metrics.
   if (style.line_height) {
     const auto& len = *style.line_height;
@@ -135,16 +141,33 @@ int line_height_any(const FontContext& fonts, const Style& style) {
   return text::glyph_height * style.scale + style.line_gap;
 }
 
-void draw_line_background(PaintContext& ctx, int x, int y, int w, int h,
-                          const Style& style) {
-  if (!style.background) return;
-  ctx.fill(gfx::Rect{x, y, w, h}, *style.background);
+struct TextMetrics {
+  int baseline = 0;
+  int ascent = 0;
+  int thickness = 1;
+};
+
+TextMetrics text_metrics(const FontContext& fonts, const Style& style, int line_top) {
+  const text::Font* font = font_for(fonts, style);
+  const int font_px = font ? font->pixel_size() : style.font_size_px.value_or(16);
+  const int ascent = font ? font->baseline_offset()
+                          : text::glyph_height * std::max(1, font_px / 8);
+  // Text decorations scale with font size: 1px at 16px, 2px at 32px, etc.
+  const int thickness = std::max(1, font_px / 16);
+  return TextMetrics{line_top + ascent, ascent, thickness};
 }
 
-void draw_line_underline(PaintContext& ctx, int x, int y, int h, int w,
-                         const Style& style) {
-  if (!style.underline || w <= 0) return;
-  ctx.fill(gfx::Rect{x, y + h - 3, w, 1}, style.color);
+void draw_text_decorations(PaintContext& ctx, const gfx::Rect& rect,
+                           const Style& style, const TextMetrics& metrics) {
+  if (rect.w <= 0) return;
+  if (style.underline) {
+    const int y = metrics.baseline + std::max(1, metrics.thickness / 2);
+    ctx.fill(gfx::Rect{rect.x, y, rect.w, metrics.thickness}, style.color);
+  }
+  if (style.line_through) {
+    const int y = metrics.baseline - metrics.ascent / 2 - metrics.thickness / 2;
+    ctx.fill(gfx::Rect{rect.x, y, rect.w, metrics.thickness}, style.color);
+  }
 }
 
 gfx::Color border_color_for(const css::ComputedStyle& style, css::Side side) {
@@ -242,6 +265,71 @@ void paint_box_decorations(PaintContext& ctx, const layout::Box& box,
                     false);
 }
 
+// Consecutive runs from different text boxes still belong to the same inline
+// decoration when their paint-relevant style matches. Grouping by this key
+// keeps multi-word links/spans continuous across inter-word spaces.
+struct InlineDecorationKey {
+  gfx::Color color{};
+  bool underline = false;
+  bool line_through = false;
+  std::optional<gfx::Color> background;
+  std::string font_family;
+  std::optional<int> font_size_px;
+  int font_weight = 400;
+  std::optional<gfx::Length> line_height;
+  std::string href;
+  css::Edges border_widths;
+  css::EdgeValues<gfx::Color> border_colors;
+  css::EdgeValues<css::BorderStyle> border_styles;
+  std::optional<gfx::Length> border_width;
+  std::optional<gfx::Color> border_color;
+
+  bool operator==(const InlineDecorationKey&) const = default;
+};
+
+InlineDecorationKey decoration_key(const layout::Box& box) {
+  const Style style = style_for_box(box);
+  return InlineDecorationKey{
+      style.color,      style.underline,       style.line_through,
+      style.background, style.font_family,     style.font_size_px,
+      style.font_weight, style.line_height,    box.href,
+      box.style.border_widths, box.style.border_colors, box.style.border_styles,
+      box.style.border_width, box.style.border_color};
+}
+
+void paint_inline_decorations(PaintContext& ctx, const layout::Box& box,
+                              const Style& style, const gfx::Rect& rect,
+                              const TextMetrics& metrics) {
+  if (rect.w <= 0 || rect.h <= 0) return;
+
+  const int bt = std::min(css::border_width(box.style, css::Side::Top, rect.w), rect.h);
+  const int br = std::min(css::border_width(box.style, css::Side::Right, rect.w), rect.w);
+  const int bottom_width =
+      std::min(css::border_width(box.style, css::Side::Bottom, rect.w), rect.h);
+  const int bl = std::min(css::border_width(box.style, css::Side::Left, rect.w), rect.w);
+
+  if (style.background) {
+    const gfx::Rect inner{rect.x + bl, rect.y + bt,
+                          std::max(0, rect.w - bl - br),
+                          std::max(0, rect.h - bt - bottom_width)};
+    ctx.fill(inner, *style.background);
+  }
+
+  paint_border_side(ctx, box.style, css::Side::Top,
+                    gfx::Rect{rect.x, rect.y, rect.w, bt}, true);
+  paint_border_side(ctx, box.style, css::Side::Bottom,
+                    gfx::Rect{rect.x, rect.y + rect.h - bottom_width, rect.w, bottom_width},
+                    true);
+  paint_border_side(ctx, box.style, css::Side::Left,
+                    gfx::Rect{rect.x, rect.y + bt, bl,
+                              std::max(0, rect.h - bt - bottom_width)}, false);
+  paint_border_side(ctx, box.style, css::Side::Right,
+                    gfx::Rect{rect.x + rect.w - br, rect.y + bt, br,
+                              std::max(0, rect.h - bt - bottom_width)}, false);
+
+  draw_text_decorations(ctx, rect, style, metrics);
+}
+
 void outline(PaintContext& ctx, const gfx::Rect& r, gfx::Color color) {
   if (r.w <= 0 || r.h <= 0) return;
   ctx.fill(gfx::Rect{r.x, r.y, r.w, 1}, color);
@@ -294,19 +382,28 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
 
   for (const auto& lb : box.line_boxes) {
     const int line_top = oy + lb.y;
-    // Group consecutive runs that share a box so backgrounds and underlines
-    // stay continuous across inter-word spaces (e.g. a multi-word link).
+    // Group consecutive runs with matching inline decorations so backgrounds,
+    // borders, and text decorations stay continuous across inter-word spaces.
     std::size_t i = 0;
     while (i < lb.runs.size()) {
       std::size_t j = i;
       const layout::Box* run_box = lb.runs[i].box;
-      while (j + 1 < lb.runs.size() && lb.runs[j + 1].box == run_box) ++j;
       if (run_box) {
+        const InlineDecorationKey key = decoration_key(*run_box);
+        while (j + 1 < lb.runs.size() && lb.runs[j + 1].box &&
+               decoration_key(*lb.runs[j + 1].box) == key) {
+          ++j;
+        }
+        int gx = ox + lb.runs[i].x;
+        int right = gx;
+        for (std::size_t k = i; k <= j; ++k) {
+          gx = std::min(gx, ox + lb.runs[k].x);
+          right = std::max(right, ox + lb.runs[k].x + lb.runs[k].width);
+        }
         const Style s = style_for_box(*run_box);
-        const int gx = ox + lb.runs[i].x;
-        const int gw = (ox + lb.runs[j].x + lb.runs[j].width) - gx;
-        draw_line_background(ctx, gx, line_top, gw, lb.height, s);
-        draw_line_underline(ctx, gx, line_top, lb.height, gw, s);
+        const TextMetrics metrics = text_metrics(ctx.fonts(), s, line_top);
+        paint_inline_decorations(ctx, *run_box, s,
+                                 gfx::Rect{gx, line_top, right - gx, lb.height}, metrics);
       }
       for (std::size_t k = i; k <= j; ++k) {
         const auto& run = lb.runs[k];

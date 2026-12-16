@@ -77,6 +77,8 @@ struct EdgeValues {
   std::optional<T> right;
   std::optional<T> bottom;
   std::optional<T> left;
+
+  bool operator==(const EdgeValues&) const = default;
 };
 
 using Edges = EdgeValues<gfx::Length>;
@@ -86,6 +88,8 @@ struct ComputedStyle {
   std::optional<int> font_size_px;
   std::optional<int> font_weight;   // 400 normal / 700 bold
   bool text_decoration_underline = false;
+  bool text_decoration_line_through = false;
+  bool text_decoration_explicit = false;  // an author declaration was applied
   std::optional<gfx::Color> background_color;
   TextAlign text_align = TextAlign::Left;
   std::optional<gfx::Length> line_height; // nullopt => font default ("normal")

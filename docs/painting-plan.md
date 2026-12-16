@@ -17,7 +17,8 @@ feature is discovered while working on paint, add it there.
 - paint `background-color` over each box's border box;
 - paint per-side border widths/colors with `solid`, `dashed`, `dotted`, and
   `double` styles;
-- paint line-box backgrounds/underlines and glyph runs;
+- paint inline backgrounds/borders and baseline-relative underlines/strikethrough
+  over continuous groups of runs, then glyph runs;
 - paint `<hr>` from its border/margin styling;
 - paint list markers (`disc`, `circle`, `square`, decimal) as inline runs;
 - hit-test links from line-box run rectangles.
@@ -25,8 +26,9 @@ feature is discovered while working on paint, add it there.
 Known paint gaps:
 
 - `border-radius` is not implemented.
-- Underlines use the line-box height instead of font baseline metrics.
-- Inline padding, inline borders, and per-run backgrounds are approximated.
+- Inline box geometry is still approximated from line-box run rectangles rather
+  than full inline layout.
+- Pseudo-class link states (`:hover`, `:visited`) are deferred with selector work.
 - No `<img>`, background images, gradients, shadows, opacity, or overflow clip.
 - No stacking contexts or z-index.
 - Paint geometry and link hit-testing are duplicated in separate walks.
@@ -109,6 +111,12 @@ Goal: make links, spans, and styled text look intentional.
 
 **Acceptance:** multi-word links and nested styled spans look continuous; the
 bottom DDG text stays aligned after decoration changes.
+
+**Status:** implemented. `text::Font` exposes ascent/descent/baseline offset;
+decorations are grouped across adjacent runs and drawn relative to the font
+baseline. Link states remain deferred until pseudo-class selectors exist.
+Verified with a clean build, an inline/style assertion harness, and app smoke
+tests with a local fixture (normal and debug overlays).
 
 ---
 

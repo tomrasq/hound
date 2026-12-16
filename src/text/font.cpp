@@ -204,6 +204,22 @@ int Font::line_height() const {
   return impl_->pixel_size + 4;
 }
 
+int Font::ascent() const {
+  if (!impl_ || !impl_->face) {
+    return impl_ ? (impl_->pixel_size * 3) / 4 : 12;
+  }
+  const auto metrics = impl_->face->size->metrics;
+  return metrics.ascender > 0 ? static_cast<int>(metrics.ascender >> 6) : impl_->pixel_size;
+}
+
+int Font::descent() const {
+  if (!impl_ || !impl_->face) {
+    return impl_ ? impl_->pixel_size / 4 : 4;
+  }
+  const auto metrics = impl_->face->size->metrics;
+  return metrics.descender < 0 ? static_cast<int>((-metrics.descender) >> 6) : 0;
+}
+
 int Font::pixel_size() const { return impl_ ? impl_->pixel_size : 0; }
 
 int Font::weight() const { return impl_ ? impl_->weight : 400; }

@@ -602,8 +602,15 @@ void apply_declaration(ComputedStyle& out, const Declaration& decl) {
     if (auto w = parse_font_weight(decl.value)) out.font_weight = *w;
   } else if (decl.property == "text-decoration" || decl.property == "text-decoration-line") {
     const std::string v = lower(trim(decl.value));
-    if (v.find("underline") != std::string::npos) out.text_decoration_underline = true;
-    else if (v.find("none") != std::string::npos) out.text_decoration_underline = false;
+    out.text_decoration_explicit = true;
+    out.text_decoration_underline = false;
+    out.text_decoration_line_through = false;
+    if (v.find("none") != std::string::npos) {
+      // Explicit none cancels decorations inherited from ancestors.
+    } else {
+      out.text_decoration_underline = v.find("underline") != std::string::npos;
+      out.text_decoration_line_through = v.find("line-through") != std::string::npos;
+    }
   } else if (decl.property == "background-color") {
     if (auto c = parse_color(decl.value)) out.background_color = *c;
   } else if (decl.property == "background") {
@@ -945,6 +952,11 @@ ComputedStyle StyleIndex::compute(const dom::Node& node,
     if (!style.font_weight && parent->font_weight) style.font_weight = parent->font_weight;
     if (!style.list_style_type && parent->list_style_type)
       style.list_style_type = parent->list_style_type;
+    if (!style.text_decoration_explicit && parent->text_decoration_explicit) {
+      style.text_decoration_underline = parent->text_decoration_underline;
+      style.text_decoration_line_through = parent->text_decoration_line_through;
+      style.text_decoration_explicit = true;
+    }
   }
 
   return style;

@@ -29,6 +29,9 @@ public:
 
   int measure(std::string_view text) const;
   int line_height() const;
+  int ascent() const;            // baseline to ascender, in pixels
+  int descent() const;           // baseline to descender, in pixels
+  int baseline_offset() const { return ascent(); }
   int pixel_size() const;
 
   template <typename DrawRect>

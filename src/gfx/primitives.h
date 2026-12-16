@@ -9,6 +9,8 @@ struct Color {
   std::uint8_t g = 0;
   std::uint8_t b = 0;
   std::uint8_t a = 255;
+
+  constexpr bool operator==(const Color&) const = default;
 };
 
 struct Rect {
@@ -32,6 +34,8 @@ struct Length {
   bool percent = false;
   bool is_auto = true;
   bool unitless = false;  // value is a multiplier of font size (e.g. line-height: 1.5)
+
+  constexpr bool operator==(const Length&) const = default;
 };
 
 } // namespace hound::gfx
