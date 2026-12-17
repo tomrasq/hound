@@ -75,6 +75,7 @@ add_executable(hound
   platform/sdl_platform.cpp
   render/document_view.cpp
   text/font.cpp
+  gfx/image.cpp
   url/url.cpp
 )
 

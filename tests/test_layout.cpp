@@ -6,8 +6,10 @@
 
 #include "layout/document_layout.h"
 #include "html/parser.h"
+#include "gfx/image.h"
 
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -199,6 +201,28 @@ static void test_position_z_index() {
     CHECK(ch[3]->style.z_index == 0);  // auto (unset -> 0)
 }
 
+// Image loading: a small PNG decodes to the expected RGBA dimensions.
+static void test_image_load() {
+    std::cout << "test_image_load" << std::endl;
+    const char* candidates[] = {"tests/fixtures/tiny.png", "../tests/fixtures/tiny.png",
+                                "../../tests/fixtures/tiny.png"};
+    std::optional<hound::gfx::Image> img;
+    for (const char* p : candidates) {
+        auto loaded = hound::gfx::load_image(p);
+        if (loaded) {
+            img = std::move(*loaded);
+            break;
+        }
+    }
+    CHECK(img.has_value());
+    if (img) {
+        CHECK(img->width == 50);
+        CHECK(img->height == 30);
+        CHECK(img->loaded);
+        CHECK(img->rgba.size() == static_cast<std::size_t>(50 * 30 * 4));
+    }
+}
+
 int main() {
     std::cout << "=== layout tests ===" << std::endl;
     test_box_sizing_content_box();
@@ -208,6 +232,7 @@ int main() {
     test_position_relative();
     test_position_absolute();
     test_position_z_index();
+    test_image_load();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;
         return 1;

@@ -9,6 +9,10 @@
 #include "gfx/primitives.h"
 #include "platform/events.h"
 
+namespace hound::gfx {
+struct Image;
+}
+
 namespace hound::platform {
 
 struct WindowConfig {
@@ -40,6 +44,11 @@ public:
   gfx::Rect window_size() const;
   void set_clipboard_text(std::string_view text);
   std::string clipboard_text() const;
+
+  // Draw an image stretched to fill `rect` (screen space). Used for replaced
+  // elements such as . The texture is created on each call; fine for a
+  // minimal experiment.
+  void draw_image(const gfx::Image& image, const gfx::Rect& rect);
 
   const std::string& error() const;
 

@@ -23,6 +23,7 @@ target_compile_options(hound_css_parser PRIVATE
 # Resolver library
 add_library(hound_css_resolver STATIC
     resolver/resolver.cpp
+    media_query.cpp
 )
 
 target_include_directories(hound_css_resolver PUBLIC

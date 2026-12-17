@@ -384,7 +384,8 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
 
   const auto dom = hound::html::parse(loaded.html);
   auto external_css = load_external_css(dom, loaded.source_name);
-  state.document = hound::layout::build(dom, external_css);
+  state.document = hound::layout::build(dom, external_css, state.window_width,
+                                        state.window_height);
   size_document(state.document, state.window_width - 2 * hound::render::kContentPadding);
   state.has_document = true;
   state.current_url = loaded.source_name;

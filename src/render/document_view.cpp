@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "css/simple_css.h"
+#include "gfx/image.h"
 #include "text/bitmap_font.h"
 
 namespace hound::render {
@@ -374,6 +375,10 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
                 const layout::Box* propagated_background) {
   if (box.display == layout::BoxDisplay::None) return;
   paint_box_decorations(ctx, box, propagated_background);
+  // Replaced element image (e.g. ): draw it stretching to fill the content box.
+  if (box.image && box.image->loaded) {
+    ctx.platform().draw_image(*box.image, ctx.screen(box.content_box));
+  }
   // Inline boxes are rendered through their parent block's line-box runs.
   if (box.display == layout::BoxDisplay::Inline) return;
 

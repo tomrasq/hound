@@ -75,6 +75,10 @@ struct ComputedStyle {
   std::optional<gfx::Length> row_gap;
   std::optional<gfx::Length> column_gap;
   double flex_grow = 0.0;
+  double flex_shrink = 1.0;
+  gfx::Length flex_basis{0.0, false, true};  // is_auto => use content width
+  AlignSelf align_self = AlignSelf::Auto;
+  int order = 0;
 
   Float float_ = Float::None;
 };

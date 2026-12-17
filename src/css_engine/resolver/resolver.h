@@ -47,6 +47,8 @@ struct ComputedStyle {
     float flex_grow = 0;
     float flex_shrink = 1;
     Length flex_basis = Length::auto_();
+    AlignSelf align_self = AlignSelf::Auto;
+    int order = 0;
     Length row_gap = Length::px(0);
     Length column_gap = Length::px(0);
     

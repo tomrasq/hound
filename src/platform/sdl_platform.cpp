@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include "gfx/image.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -524,6 +525,17 @@ void SdlPlatform::fill_rect(const gfx::Rect& rect, gfx::Color color) {
   SDL_SetRenderDrawColor(impl_->renderer, color.r, color.g, color.b, color.a);
   SDL_Rect r{rect.x, rect.y, rect.w, rect.h};
   SDL_RenderFillRect(impl_->renderer, &r);
+}
+
+void SdlPlatform::draw_image(const gfx::Image& image, const gfx::Rect& rect) {
+  if (!image.loaded || image.rgba.empty() || rect.w <= 0 || rect.h <= 0) return;
+  SDL_Texture* tex = SDL_CreateTexture(impl_->renderer, SDL_PIXELFORMAT_RGBA8888,
+                                       SDL_TEXTUREACCESS_STATIC, image.width, image.height);
+  if (!tex) return;
+  SDL_UpdateTexture(tex, nullptr, image.rgba.data(), image.width * 4);
+  SDL_Rect r{rect.x, rect.y, rect.w, rect.h};
+  SDL_RenderCopy(impl_->renderer, tex, nullptr, &r);
+  SDL_DestroyTexture(tex);
 }
 
 void SdlPlatform::set_clip(const gfx::Rect& rect) {

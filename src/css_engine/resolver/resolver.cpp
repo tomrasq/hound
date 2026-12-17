@@ -7,11 +7,13 @@
 #include <unordered_set>
 
 #include "../../dom/node.h"
+#include "../media_query.h"
 #include "../parser/parser.h"
 
 namespace hound::css::resolver {
 
 namespace {
+namespace media = hound::css::media;
 
 // Parse an unsigned hexadecimal string (no '#'). Returns false if any
 // character is not a hex digit. Never throws — real-world CSS contains
@@ -256,9 +258,11 @@ StyleResolver::RuleIndex StyleResolver::build_rule_index(
     
     RuleIndex index;
     int order_counter = 0;
-    
-    auto add_sheet = [&](const hound::css::Stylesheet& sheet, int origin) {
-        for (const auto& rule : sheet.rules) {
+
+    // Add every rule in `rules` to the index (used for top-level rules and for
+    // nested rules inside matching @media blocks).
+    auto add_rules = [&](const std::vector<hound::css::Rule>& rules, int origin) {
+        for (const auto& rule : rules) {
             for (const auto& sel : rule.selectors) {
                 if (sel.components.empty()) continue;
                 const auto& rightmost = sel.components.back();
@@ -284,12 +288,26 @@ StyleResolver::RuleIndex StyleResolver::build_rule_index(
             }
         }
     };
-    
+
+    auto add_sheet = [&](const hound::css::Stylesheet& sheet, int origin) {
+        add_rules(sheet.rules, origin);
+        // C.2: evaluate @media at-rules against the viewport; only rules inside
+        // matching media queries are added to the cascade.
+        for (const auto& at : sheet.at_rules) {
+            if (at.type != hound::css::AtRuleType::Media) continue;
+            auto mq = media::parse_media_query_list(at.prelude);
+            if (media::evaluate(mq, config_.viewport_width, config_.viewport_height) ==
+                media::MediaResult::Match) {
+                add_rules(at.rules, origin);
+            }
+        }
+    };
+
     add_sheet(ua_sheet_, 0);
     for (const auto& sheet : sheets) {
         add_sheet(sheet, 2);
     }
-    
+
     return index;
 }
 
@@ -833,6 +851,21 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
             std::string v = std::get<std::string>(value);
             if (v == "auto") style.flex_basis = Length::auto_();
         }
+    }
+    else if (prop == "align-self") {
+        if (std::holds_alternative<std::string>(value)) {
+            std::string v = std::get<std::string>(value);
+            if (v == "auto") style.align_self = AlignSelf::Auto;
+            else if (v == "flex-start") style.align_self = AlignSelf::FlexStart;
+            else if (v == "flex-end") style.align_self = AlignSelf::FlexEnd;
+            else if (v == "center") style.align_self = AlignSelf::Center;
+            else if (v == "baseline") style.align_self = AlignSelf::Baseline;
+            else if (v == "stretch") style.align_self = AlignSelf::Stretch;
+        }
+    }
+    else if (prop == "order") {
+        if (std::holds_alternative<int>(value)) style.order = std::get<int>(value);
+        else if (std::holds_alternative<float>(value)) style.order = static_cast<int>(std::get<float>(value));
     }
     // Position
     else if (prop == "position") {

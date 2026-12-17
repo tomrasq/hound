@@ -11,6 +11,10 @@
 #include "gfx/primitives.h"
 #include "css/simple_css.h"
 
+namespace hound::gfx {
+struct Image;
+}
+
 namespace hound::layout {
 
 struct Box;
@@ -69,6 +73,7 @@ struct Box {
   std::string tag;                          // source element tag name, empty for text boxes
   std::string text;                         // text content for anonymous inline boxes
   std::string href;                         // link target for <a> boxes
+  std::shared_ptr<hound::gfx::Image> image; // decoded image for replaced elements (e.g. )
   css::ComputedStyle style;                 // all computed style values (pass 1)
 
   gfx::Rect content_box{};                  // geometry (pass 2)
@@ -95,6 +100,8 @@ struct DocumentLayout {
 };
 
 DocumentLayout build(const dom::Node& document,
-                     const std::vector<std::string>& extra_css = {});
+                     const std::vector<std::string>& extra_css = {},
+                     int viewport_width = 1280,
+                     int viewport_height = 800);
 
 } // namespace hound::layout

@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <numeric>
 #include <string_view>
 #include <unordered_map>
 
 #include "css/simple_css.h"
 #include "css_engine/parser/parser.h"
 #include "css_engine/resolver/resolver.h"
+#include "gfx/image.h"
 
 namespace hound::layout {
 namespace {
@@ -325,7 +327,19 @@ void position_flex_items(const Box& box,
   for (int i = 0; i < n; ++i) {
     const int main_pos = cursor;
     int cross_pos = is_row ? content_y : content_x;
-    switch (box.style.align_items) {
+    // align-self overrides the container's align-items for this item.
+    const css::AlignItems item_align = [&]() {
+        if (items[i]->style.align_self == css::AlignSelf::Auto) return box.style.align_items;
+        switch (items[i]->style.align_self) {
+          case css::AlignSelf::FlexStart: return css::AlignItems::FlexStart;
+          case css::AlignSelf::FlexEnd: return css::AlignItems::FlexEnd;
+          case css::AlignSelf::Center: return css::AlignItems::Center;
+          case css::AlignSelf::Baseline: return css::AlignItems::Baseline;
+          case css::AlignSelf::Stretch: return css::AlignItems::Stretch;
+          default: return box.style.align_items;
+        }
+    }();
+    switch (item_align) {
       case css::AlignItems::Center:
         cross_pos += (container_cross - cross_sz[i]) / 2;
         break;
@@ -334,6 +348,7 @@ void position_flex_items(const Box& box,
         break;
       case css::AlignItems::Stretch:
       case css::AlignItems::FlexStart:
+      case css::AlignItems::Baseline:
       default:
         break;
     }
@@ -375,12 +390,20 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
   double total_grow = 0;
   for (int i = 0; i < n; ++i) total_grow += items[i]->style.flex_grow;
 
-  // Base main sizes.
+  // Base main sizes. flex-basis (when not auto) overrides width as the
+  // starting main size; otherwise fall back to width / content width.
   if (is_row) {
     for (int i = 0; i < n; ++i) {
-      main_sz[i] = (!items[i]->style.width.is_auto && !items[i]->style.width.percent)
-                       ? resolve_content_width(*items[i], content_w)
-                       : max_content_width(*items[i], metrics);
+      const auto& basis = items[i]->style.flex_basis;
+      std::optional<gfx::Length> fb = basis.is_auto ? std::nullopt
+                                                    : std::optional<gfx::Length>(basis);
+      if (fb) {
+        main_sz[i] = resolve_side(*fb, content_w, 0);
+      } else {
+        main_sz[i] = (!items[i]->style.width.is_auto && !items[i]->style.width.percent)
+                         ? resolve_content_width(*items[i], content_w)
+                         : max_content_width(*items[i], metrics);
+      }
     }
 
     if (box.style.flex_wrap == css::FlexWrap::NoWrap) {
@@ -390,6 +413,24 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
       if (free_space > 0 && total_grow > 0) {
         for (int i = 0; i < n; ++i) {
           main_sz[i] += static_cast<int>(free_space * items[i]->style.flex_grow / total_grow);
+        }
+      } else if (free_space < 0) {
+        // flex-shrink: proportionally reduce items that allow shrinking.
+        double total_shrink = 0;
+        for (int i = 0; i < n; ++i) {
+          if (items[i]->style.flex_shrink > 0) {
+            total_shrink += items[i]->style.flex_shrink * main_sz[i];
+          }
+        }
+        if (total_shrink > 0) {
+          for (int i = 0; i < n; ++i) {
+            if (items[i]->style.flex_shrink > 0) {
+              const int shrink = static_cast<int>(
+                  free_space * items[i]->style.flex_shrink * main_sz[i] / total_shrink);
+              main_sz[i] += shrink;
+              if (main_sz[i] < 0) main_sz[i] = 0;
+            }
+          }
         }
       }
       // Lay items out at their main width; cross size = resulting height.
@@ -446,6 +487,24 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
           main_sz[idx] +=
               static_cast<int>(line_free * items[idx]->style.flex_grow / line_grow);
         }
+      } else if (line_free < 0) {
+        // flex-shrink within the line.
+        double line_shrink = 0;
+        for (int idx : line) {
+          if (items[idx]->style.flex_shrink > 0) {
+            line_shrink += items[idx]->style.flex_shrink * main_sz[idx];
+          }
+        }
+        if (line_shrink > 0) {
+          for (int idx : line) {
+            if (items[idx]->style.flex_shrink > 0) {
+              const int shrink = static_cast<int>(
+                  line_free * items[idx]->style.flex_shrink * main_sz[idx] / line_shrink);
+              main_sz[idx] += shrink;
+              if (main_sz[idx] < 0) main_sz[idx] = 0;
+            }
+          }
+        }
       }
       // Lay out this line's items at the line's cross offset.
       int line_max_cross = 0;
@@ -498,6 +557,23 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
         main_sz[i] += static_cast<int>(free_space * items[i]->style.flex_grow / total_grow);
       }
       container_main = explicit_h;
+    } else if (free_space < 0) {
+      double total_shrink = 0;
+      for (int i = 0; i < n; ++i) {
+        if (items[i]->style.flex_shrink > 0) {
+          total_shrink += items[i]->style.flex_shrink * main_sz[i];
+        }
+      }
+      if (total_shrink > 0) {
+        for (int i = 0; i < n; ++i) {
+          if (items[i]->style.flex_shrink > 0) {
+            const int shrink = static_cast<int>(
+                free_space * items[i]->style.flex_shrink * main_sz[i] / total_shrink);
+            main_sz[i] += shrink;
+            if (main_sz[i] < 0) main_sz[i] = 0;
+          }
+        }
+      }
     }
   }
   position_flex_items(box, items, main_sz, cross_sz, container_main, max_cross_w,
@@ -1015,7 +1091,18 @@ static css::ComputedStyle css_style_from_resolver(
     out.column_gap = gfx::Length{static_cast<double>(s.column_gap.value), false, false};
   }
   out.flex_grow = s.flex_grow;
+  out.flex_shrink = s.flex_shrink;
+  out.flex_basis = len(s.flex_basis);
   out.flex_wrap = s.flex_wrap;
+  switch (s.align_self) {
+    case css::AlignSelf::Auto: out.align_self = css::AlignSelf::Auto; break;
+    case css::AlignSelf::FlexStart: out.align_self = css::AlignSelf::FlexStart; break;
+    case css::AlignSelf::FlexEnd: out.align_self = css::AlignSelf::FlexEnd; break;
+    case css::AlignSelf::Center: out.align_self = css::AlignSelf::Center; break;
+    case css::AlignSelf::Baseline: out.align_self = css::AlignSelf::Baseline; break;
+    case css::AlignSelf::Stretch: out.align_self = css::AlignSelf::Stretch; break;
+  }
+  out.order = s.order;
   
   out.float_ = (s.float_ == css::Float::Left) ? css::Float::Left
               : (s.float_ == css::Float::Right) ? css::Float::Right
@@ -1145,6 +1232,20 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
         box->children.push_back(marker);
       }
     }
+    if (node.name == "img") {
+      // Replaced element: load the image from `src` and use its intrinsic
+      // dimensions as the box size.
+      if (const auto* src = dom::find_attr(node, "src")) {
+        if (auto loaded = gfx::load_image(std::string(*src))) {
+          box->image = std::make_shared<gfx::Image>(std::move(*loaded));
+          box->style.width =
+              gfx::Length{static_cast<double>(box->image->width), false, false};
+          box->style.height =
+              gfx::Length{static_cast<double>(box->image->height), false, false};
+        }
+      }
+      box->display = BoxDisplay::Block;
+    }
     if (state.current_box) {
       state.current_box->children.push_back(box);
     }
@@ -1163,7 +1264,9 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
 } // namespace
 
 DocumentLayout build(const dom::Node& document,
-                     const std::vector<std::string>& extra_css) {
+                     const std::vector<std::string>& extra_css,
+                     int viewport_width,
+                     int viewport_height) {
   DocumentLayout layout;
   collect_title(document, layout.title, false);
   layout.title = collapse_whitespace(layout.title);
@@ -1184,6 +1287,8 @@ DocumentLayout build(const dom::Node& document,
   // Cascade + inheritance via the css_engine resolver. The resolver only
   // reads the DOM, so the const-cast is safe.
   hound::css::resolver::ResolverConfig config;
+  config.viewport_width = viewport_width;
+  config.viewport_height = viewport_height;
   hound::css::resolver::StyleResolver resolver(config);
   auto styled = resolver.resolve(const_cast<dom::Node*>(&document), sheets, "");
 

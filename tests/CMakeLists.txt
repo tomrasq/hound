@@ -12,6 +12,7 @@ add_executable(test_layout_fuzz
     test_layout_fuzz.cpp
     ${CMAKE_SOURCE_DIR}/src/layout/document_layout.cpp
     ${CMAKE_SOURCE_DIR}/src/css/simple_css.cpp
+    ${CMAKE_SOURCE_DIR}/src/gfx/image.cpp
 )
 
 target_include_directories(test_layout_fuzz PRIVATE
@@ -22,6 +23,7 @@ target_link_libraries(test_layout_fuzz
     hound_css_parser
     hound_css_resolver
     hound_dom
+    png16 z
 )
 
 add_test(NAME test_layout_fuzz COMMAND test_layout_fuzz)
@@ -34,6 +36,7 @@ add_executable(test_layout
     test_layout.cpp
     ${CMAKE_SOURCE_DIR}/src/layout/document_layout.cpp
     ${CMAKE_SOURCE_DIR}/src/css/simple_css.cpp
+    ${CMAKE_SOURCE_DIR}/src/gfx/image.cpp
 )
 
 target_include_directories(test_layout PRIVATE
@@ -45,6 +48,7 @@ target_link_libraries(test_layout
     hound_css_parser
     hound_css_resolver
     hound_dom
+    png16 z
 )
 
 add_test(NAME test_layout COMMAND test_layout)
