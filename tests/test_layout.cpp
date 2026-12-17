@@ -131,12 +131,50 @@ static void test_flex_wrap() {
     CHECK(c->content_box.h > a->content_box.h);
 }
 
+// position: relative offsets the box from its normal flow position without
+// affecting siblings. Measured against its container's content origin.
+static void test_position_relative() {
+    std::cout << "test_position_relative" << std::endl;
+    auto dl = layout_html(
+        "<div style=\"width:200px\">"
+        "<div style=\"position:relative; left:30px; top:15px; width:40px; height:40px\">R</div>"
+        "</div>",
+        500);
+    const layout::Box* c = find_box(dl.root, "div");       // container
+    CHECK(c != nullptr && c->children.size() == 1);
+    if (!c || c->children.size() != 1) return;
+    const layout::Box* r = c->children[0].get();
+    CHECK(r->content_box.x - c->content_box.x == 30);
+    CHECK(r->content_box.y - c->content_box.y == 15);
+}
+
+// position: absolute places the box against its containing block (nearest
+// positioned ancestor) using top/left insets, out of normal flow.
+static void test_position_absolute() {
+    std::cout << "test_position_absolute" << std::endl;
+    auto dl = layout_html(
+        "<div style=\"position:relative; width:200px; height:200px\">"
+        "<div style=\"position:absolute; top:10px; left:20px; width:50px; height:30px\">x</div>"
+        "</div>",
+        500);
+    const layout::Box* cb = find_box(dl.root, "div");      // containing block
+    CHECK(cb != nullptr && cb->children.size() == 1);
+    if (!cb || cb->children.size() != 1) return;
+    const layout::Box* a = cb->children[0].get();
+    CHECK(a->content_box.x - cb->content_box.x == 20);     // left:20px
+    CHECK(a->content_box.y - cb->content_box.y == 10);     // top:10px
+    CHECK(a->content_box.w == 50);                         // explicit width
+    CHECK(a->content_box.h == 30);                         // explicit height
+}
+
 int main() {
     std::cout << "=== layout tests ===" << std::endl;
     test_box_sizing_content_box();
     test_box_sizing_border_box();
     test_box_sizing_percent_border_box();
     test_flex_wrap();
+    test_position_relative();
+    test_position_absolute();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;
         return 1;

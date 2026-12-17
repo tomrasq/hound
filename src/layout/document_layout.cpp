@@ -109,6 +109,14 @@ static int resolve_side(const std::optional<gfx::Length>& len, int containing_wi
   return static_cast<int>(len->value);
 }
 
+// Resolve an inset (top/right/bottom/left) length to pixels. `reference` is
+// the containing width (horizontal insets) or height (vertical insets).
+static int inset_px(const gfx::Length& l, int reference) {
+  if (l.is_auto) return 0;
+  if (l.percent) return static_cast<int>(reference * l.value / 100.0);
+  return static_cast<int>(l.value);
+}
+
 // Resolved content-box width for a block box against its containing width.
 static int resolve_content_width(const Box& box, int containing_width) {
   const int ml = resolve_side(box.style.margin.left, containing_width, 0);
@@ -340,6 +348,9 @@ void position_flex_items(const Box& box,
 // Forward declarations: layout_box and layout_flex call each other.
 void layout_box(Box& box, int containing_width, int content_x, int content_y,
                 const InlineMetrics& metrics, int override_w);
+// Positions an absolutely/fixed-positioned child out of flow, relative to its
+// containing block (defined after layout_box).
+void layout_absolute_child(Box& child, const InlineMetrics& metrics);
 
 // Lay out a flex container's block-level children along the main axis and
 // return the container's content height. Phase 3 subset: no wrap, no reverse.
@@ -554,6 +565,16 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
 
     for (auto& child : box.children) {
       if (child->display == BoxDisplay::None) continue;
+      // Absolutely/fixed positioned children are out of normal flow: they are
+      // placed relative to their containing block and affect neither siblings
+      // nor the parent's height. (Flex containers with positioned children are
+      // a deferred edge case.)
+      if (child->style.position == css::Position::Absolute ||
+          child->style.position == css::Position::Fixed) {
+        flush_group();
+        layout_absolute_child(*child, metrics);
+        continue;
+      }
       if (child->display == BoxDisplay::Inline) {
         collect_inline_segments(*child, group);
         continue;
@@ -645,6 +666,23 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       prev_margin_bottom = child_mb;
       last_block_child_mb = child_mb;
       cursor_y = child->content_box.y + child->content_box.h;
+      // position: relative — a visual offset from the normal flow position.
+      // cursor_y above already used the un-offset position, so later siblings
+      // are unaffected (the box still occupies its original slot).
+      if (child->style.position == css::Position::Relative) {
+        int rdx = 0, rdy = 0;
+        if (!child->style.inset[3].is_auto) {
+          rdx = inset_px(child->style.inset[3], content_w);   // left
+        } else if (!child->style.inset[1].is_auto) {
+          rdx = -inset_px(child->style.inset[1], content_w);  // right
+        }
+        if (!child->style.inset[0].is_auto) {
+          rdy = inset_px(child->style.inset[0], content_w);   // top
+        } else if (!child->style.inset[2].is_auto) {
+          rdy = -inset_px(child->style.inset[2], content_w);  // bottom
+        }
+        if (rdx != 0 || rdy != 0) offset_subtree(*child, rdx, rdy);
+      }
       first = false;
     }
     flush_group();
@@ -672,6 +710,102 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
   box.padding_box.h = content_h + pt + pb;
   box.border_box.h = content_h + pt + pb + bt + bb;
   box.margin_box.h = mt + content_h + pt + pb + bt + bb + mb;
+}
+
+// Lay out an absolutely/fixed positioned box out of flow, relative to its
+// containing block. Insets position the border box; width is explicit or a
+// percentage, stretched between left+right when both are set, else
+// shrink-to-fit; height is explicit (honored by layout_box) or content-based.
+//
+// Limitations (D.2a): `fixed` is positioned against the document root rather
+// than a scrolling viewport; shrink-to-fit uses natural content width; an
+// all-`auto` inset pair falls back to the containing-block edge (not the exact
+// static position). z-index paint ordering is a separate step (D.2b).
+void layout_absolute_child(Box& child, const InlineMetrics& metrics) {
+  const Box* cb = nullptr;
+  if (child.style.position == css::Position::Fixed) {
+    // fixed: the document root stands in for the viewport.
+    const Box* r = &child;
+    while (r->parent) r = r->parent;
+    cb = r;
+  } else {
+    // absolute: nearest positioned ancestor, else the root.
+    for (const Box* p = child.parent; p; p = p->parent) {
+      if (p->style.position != css::Position::Static) {
+        cb = p;
+        break;
+      }
+    }
+    if (!cb) {
+      const Box* r = &child;
+      while (r->parent) r = r->parent;
+      cb = r;
+    }
+  }
+  const int cb_x = cb->padding_box.x;
+  const int cb_y = cb->padding_box.y;
+  const int cb_w = cb->padding_box.w;
+  const int cb_h = cb->padding_box.h;
+
+  // Padding + border of the child (border-box <-> content-box math).
+  const int pl = resolve_side(child.style.padding.left, cb_w, 0);
+  const int pr = resolve_side(child.style.padding.right, cb_w, 0);
+  const int pt = resolve_side(child.style.padding.top, cb_w, 0);
+  const int pbm = resolve_side(child.style.padding.bottom, cb_w, 0);
+  const int bl = css::border_width(child.style, css::Side::Left, cb_w);
+  const int br = css::border_width(child.style, css::Side::Right, cb_w);
+  const int bt = css::border_width(child.style, css::Side::Top, cb_w);
+  const int bbm = css::border_width(child.style, css::Side::Bottom, cb_w);
+  const int horiz_extra = pl + pr + bl + br;
+  (void)pbm;
+  (void)bbm;
+
+  const bool top_set = !child.style.inset[0].is_auto;
+  const bool right_set = !child.style.inset[1].is_auto;
+  const bool bottom_set = !child.style.inset[2].is_auto;
+  const bool left_set = !child.style.inset[3].is_auto;
+
+  // Content width.
+  int w_content;
+  if (left_set && right_set) {
+    w_content = cb_w - inset_px(child.style.inset[3], cb_w)
+                - inset_px(child.style.inset[1], cb_w) - horiz_extra;
+  } else if (!child.style.width.is_auto && !child.style.width.percent) {
+    w_content = resolve_content_width(child, cb_w);
+  } else if (child.style.width.percent) {
+    w_content = static_cast<int>(cb_w * child.style.width.value / 100.0);
+  } else {
+    w_content = max_content_width(child, metrics) - horiz_extra;  // shrink-to-fit
+  }
+  if (w_content < 0) w_content = 0;
+
+  // Lay out at the origin first so the height is known (bottom inset needs it).
+  layout_box(child, cb_w, 0, 0, metrics, w_content);
+  const int h_border = child.border_box.h;
+
+  // Target border-box position from the insets.
+  int target_x, target_y;
+  if (left_set) {
+    target_x = cb_x + inset_px(child.style.inset[3], cb_w);
+  } else if (right_set) {
+    target_x = cb_x + cb_w - inset_px(child.style.inset[1], cb_w) - (w_content + horiz_extra);
+  } else {
+    target_x = cb_x;
+  }
+  if (top_set) {
+    target_y = cb_y + inset_px(child.style.inset[0], cb_h);
+  } else if (bottom_set) {
+    target_y = cb_y + cb_h - inset_px(child.style.inset[2], cb_h) - h_border;
+  } else {
+    target_y = cb_y;
+  }
+
+  // layout_box placed the content box at (0,0); shift so the border box lands
+  // at (target_x, target_y).
+  const int content_x = target_x + bl + pl;
+  const int content_y = target_y + bt + pt;
+  offset_subtree(child, content_x - child.content_box.x,
+                 content_y - child.content_box.y);
 }
 
 struct BuildState {
@@ -817,6 +951,8 @@ static css::ComputedStyle css_style_from_resolver(
   out.width = len(s.width);
   out.height = len(s.height);
   out.box_sizing = s.box_sizing;
+  out.position = s.position;
+  for (int i = 0; i < 4; ++i) out.inset[i] = len(s.inset[i]);
   
   // Edge order in the engine and the DTO: top, right, bottom, left
   static const css::Side sides[4] = {css::Side::Top, css::Side::Right,

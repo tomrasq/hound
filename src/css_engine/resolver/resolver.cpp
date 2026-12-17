@@ -847,11 +847,9 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
     }
     else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
         int idx = (prop == "top") ? 0 : (prop == "right") ? 1 : (prop == "bottom") ? 2 : 3;
-        if (std::holds_alternative<Length>(value)) style.inset[idx] = std::get<Length>(value);
-        else if (std::holds_alternative<std::string>(value)) {
-            std::string v = std::get<std::string>(value);
-            if (v == "auto") style.inset[idx] = Length::auto_();
-        }
+        // as_length covers px/em/% Lengths, bare numbers ("top: 0"), and
+        // "auto" — the old code dropped numeric insets like `top: 0`.
+        if (auto l = as_length(value)) style.inset[idx] = *l;
     }
     else if (prop == "z-index") {
         if (std::holds_alternative<float>(value)) style.z_index = std::get<float>(value);

@@ -61,6 +61,11 @@ struct ComputedStyle {
   std::optional<Display> display; // nullopt => use the tag-name default
   BoxSizing box_sizing = BoxSizing::ContentBox;
 
+  // Positioning. inset order: top, right, bottom, left (is_auto => unset).
+  Position position = Position::Static;
+  gfx::Length inset[4]{{0.0, false, true}, {0.0, false, true},
+                       {0.0, false, true}, {0.0, false, true}};
+
   // Flexbox (container properties + per-item flex-grow).
   FlexDirection flex_direction = FlexDirection::Row;
   FlexWrap flex_wrap = FlexWrap::NoWrap;

@@ -117,8 +117,14 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   percent widths resolve through the bridge into `resolve_content_width`;
   new `tests/test_layout.cpp` asserts content/border box geometry. Remaining:
   negative margins, overflow.)*
-- [ ] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
+- [~] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
   `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
+  *(Geometry done: `relative` offsets in flow; `absolute`/`fixed` are
+  out-of-flow, resolved against the nearest positioned ancestor (fixed → root),
+  positioned by top/right/bottom/left insets, with explicit/percent/stretch/
+  shrink-to-fit widths. Resolver inset parsing fixed to accept bare numbers
+  (`top: 0`). Unit-tested; fuzzer clean. Remaining: `sticky`, `z-index`/
+  stacking paint order (D.2b), and absolute children of flex containers.)*
 - [ ] D.3 Float text wrap-around (line boxes around floats).
 - [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
   `align-self`, `order`, reverse directions. *(Row-direction `flex-wrap` done —
