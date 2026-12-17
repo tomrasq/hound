@@ -65,6 +65,7 @@ struct ComputedStyle {
   Position position = Position::Static;
   gfx::Length inset[4]{{0.0, false, true}, {0.0, false, true},
                        {0.0, false, true}, {0.0, false, true}};
+  int z_index = 0; // 0 = auto/tree order; negative paints first, positive last
 
   // Flexbox (container properties + per-item flex-grow).
   FlexDirection flex_direction = FlexDirection::Row;

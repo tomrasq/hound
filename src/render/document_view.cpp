@@ -415,11 +415,40 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
     }
   }
 
-  for (const auto& child : box.children) {
-    if (child->display == layout::BoxDisplay::Block ||
-        child->display == layout::BoxDisplay::Flex) {
-      paint_tree(ctx, *child, propagated_background);
+  // D.2b: z-index / stacking paint order.
+  // Collect paintable children, then paint in stacking order:
+  //   1. Positioned children with z-index < 0   (ascending z-index)
+  //   2. Everything else in tree order          (non-positioned, or positioned z-index: auto/0)
+  //   3. Positioned children with z-index > 0   (ascending z-index)
+  // Within equal z-index values, stable sort preserves DOM tree order.
+  {
+    std::vector<const layout::Box*> negative, normal, positive;
+    for (const auto& child : box.children) {
+      if (child->display != layout::BoxDisplay::Block &&
+          child->display != layout::BoxDisplay::Flex)
+        continue;
+      if (child->style.position == css::Position::Static) {
+        normal.push_back(child.get());
+      } else if (child->style.z_index < 0) {
+        negative.push_back(child.get());
+      } else if (child->style.z_index > 0) {
+        positive.push_back(child.get());
+      } else {
+        normal.push_back(child.get()); // z-index: auto (0) -> tree order
+      }
     }
+    auto cmp_z = [](const layout::Box* a, const layout::Box* b) {
+      return a->style.z_index < b->style.z_index;
+    };
+    std::stable_sort(negative.begin(), negative.end(), cmp_z);
+    std::stable_sort(positive.begin(), positive.end(), cmp_z);
+
+    auto paint_one = [&](const layout::Box* c) {
+      paint_tree(ctx, *c, propagated_background);
+    };
+    for (const auto* c : negative) paint_one(c);
+    for (const auto* c : normal) paint_one(c);
+    for (const auto* c : positive) paint_one(c);
   }
 }
 

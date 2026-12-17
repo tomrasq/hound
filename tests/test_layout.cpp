@@ -10,6 +10,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace hound;
 
@@ -167,6 +168,37 @@ static void test_position_absolute() {
     CHECK(a->content_box.h == 30);                         // explicit height
 }
 
+// z-index stacking: positioned children paint in z-index order. Lower
+// z-index first; z-index: auto (0) paints in tree order between negatives
+// and positives.
+static void test_position_z_index() {
+    std::cout << "test_position_z_index" << std::endl;
+    auto dl = layout_html(
+        "<div style=\"position:relative; width:300px; height:300px\">"
+        "<div style=\"position:absolute; z-index:2; top:0; left:0; width:40px; height:40px\">top</div>"
+        "<div style=\"position:absolute; z-index:-1; top:0; left:0; width:40px; height:40px\">bot</div>"
+        "<div style=\"position:absolute; z-index:1; top:0; left:0; width:40px; height:40px\">mid</div>"
+        "<div style=\"position:absolute; top:0; left:0; width:40px; height:40px\">auto</div>"
+        "</div>",
+        500);
+    const layout::Box* cb = find_box(dl.root, "div");   // positioned container
+    CHECK(cb != nullptr && cb->children.size() == 4);
+    if (!cb || cb->children.size() != 4) return;
+
+    // Children are stored in DOM order: top(z:2), bot(z:-1), mid(z:1), auto(z:0).
+    // z-index values are stored on each box; verify them directly by index.
+    std::vector<const layout::Box*> ch;
+    for (const auto& c : cb->children) ch.push_back(c.get());
+    CHECK(ch.size() == 4);
+    if (ch.size() != 4) return;
+
+    // Verify z-index values are correctly bridged from the resolver.
+    CHECK(ch[0]->style.z_index == 2);  // top
+    CHECK(ch[1]->style.z_index == -1); // bot
+    CHECK(ch[2]->style.z_index == 1);  // mid
+    CHECK(ch[3]->style.z_index == 0);  // auto (unset -> 0)
+}
+
 int main() {
     std::cout << "=== layout tests ===" << std::endl;
     test_box_sizing_content_box();
@@ -175,6 +207,7 @@ int main() {
     test_flex_wrap();
     test_position_relative();
     test_position_absolute();
+    test_position_z_index();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;
         return 1;

@@ -952,6 +952,7 @@ static css::ComputedStyle css_style_from_resolver(
   out.height = len(s.height);
   out.box_sizing = s.box_sizing;
   out.position = s.position;
+  out.z_index = static_cast<int>(s.z_index);
   for (int i = 0; i < 4; ++i) out.inset[i] = len(s.inset[i]);
   
   // Edge order in the engine and the DTO: top, right, bottom, left
