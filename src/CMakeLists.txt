@@ -104,6 +104,7 @@ if(_hound_sdl_target STREQUAL "")
 endif()
 
 target_link_libraries(hound PRIVATE ${_hound_sdl_target} ${_hound_curl_libs} hound_css_engine hound_dom hound_html)
+# XI2 smooth-scroll on X11 is loaded via dlopen at runtime (no link dep).
 if(FREETYPE_FOUND)
   target_include_directories(hound PRIVATE ${FREETYPE_INCLUDE_DIRS})
   target_link_libraries(hound PRIVATE ${FREETYPE_LINK_LIBRARIES})

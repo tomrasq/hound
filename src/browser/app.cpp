@@ -379,8 +379,6 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
     state.has_document = false;
     state.document = {};
     state.scroll_y = 0.0f;
-    state.scroll_target_y = 0.0f;
-    state.scroll_velocity = 0.0f;
     return state;
   }
 
@@ -393,16 +391,13 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
   state.status = "Loaded: " + state.current_url;
   state.scroll_y = 0.0f;
-  state.scroll_target_y = 0.0f;
-  state.scroll_velocity = 0.0f;
   return state;
 }
 
+// Keep scroll position inside the document bounds. (Scrolling is applied
+// directly on wheel events; no target/animation.)
 void clamp_scroll(AppState& state, float max_scroll) {
-  if (state.scroll_y < 0.0f) state.scroll_y = 0.0f;
-  if (state.scroll_y > max_scroll) state.scroll_y = max_scroll;
-  state.scroll_target_y = state.scroll_y;
-  state.scroll_velocity = 0.0f;
+  state.scroll_y = std::clamp(state.scroll_y, 0.0f, max_scroll);
 }
 
 AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlPlatform& platform) {
@@ -548,18 +543,16 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
         } else if constexpr (std::is_same_v<T, platform::MouseWheel>) {
           const auto layout = ui::layout_top_bar(state.window_width, state.window_height, g_ui_font.get());
           if (gfx::contains(layout.content_area, e.mouse_x, e.mouse_y)) {
-            // Direct scroll with speed-based acceleration (no inertia/ease after stop).
-            // Small deltas stay pixel-smooth; faster finger movement scrolls farther.
+            // Direct, immediate scroll (no animation, no momentum, no easing).
+            // Distance is proportional to the wheel delta with a small
+            // quadratic term so faster flicks travel farther (acceleration),
+            // while a slow single notch stays precise.
             const float d = e.y;
             const float ad = std::fabs(d);
-            constexpr float kBase = 5.0f;   // px per scroll unit at slow speed
-            constexpr float kAccel = 3.0f;  // extra px per (unit^2) for faster movement
-            state.scroll_y += d * (kBase + kAccel * ad);
-            state.scroll_target_y = state.scroll_y;
-            state.scroll_velocity = 0.0f;
-            if (state.scroll_y < 0.0f) {
-              state.scroll_y = 0.0f;
-              state.scroll_target_y = 0.0f;
+            if (ad > 1e-4f) {
+              constexpr float kBase = 36.0f;   // px per wheel unit
+              constexpr float kAccel = 8.0f;   // extra px per unit^2 (accel)
+              state.scroll_y += d * (kBase + kAccel * ad);
             }
           }
           return state;

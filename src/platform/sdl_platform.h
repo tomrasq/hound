@@ -43,10 +43,10 @@ public:
 
   const std::string& error() const;
 
+  struct Impl;
+
 private:
   SdlPlatform();
-
-  struct Impl;
   std::unique_ptr<Impl> impl_;
 };
 

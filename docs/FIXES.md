@@ -17,6 +17,82 @@ Conventions:
 
 ---
 
+## Trackpad scroll stepped/"terminal rows" on X11 (and the broken follow-up)
+
+- **commit:** re-applied on `753115b` base (scroll-fix commit, see `git log`)
+- **symptom:** On X11 (Xlibre) with a libinput trackpad, scrolling in hound felt
+  like an old terminal: "row by row", stepped in large jumps. Small gestures
+  could not move pixel-smoothly. A follow-up attempt made it worse: after one
+  small movement scrolling kept coasting for a long time, then a later attempt
+  made direction oscillate back-and-forth.
+- **root cause (layered):**
+  1. *Input was integer-quantized.* The vendored SDL2 2.30.9 X11 path maps wheel
+     to button 4/5 ticks (`X11_IsWheelEvent` in
+     `build/_deps/sdl2-src/src/video/x11/SDL_x11events.c`) and emits
+     `SDL_SendMouseWheel(... (float)-xticks, (float)yticks, ...)` — whole
+     numbers only. Confirmed by logging: `preciseY = -1.0000` on every event on
+     the real device. (SDL2's X11 backend here does not use XInput2 smooth-scroll
+     valuators.) Librewolf feels smooth because it reads libinput/XI2
+     high-resolution scroll directly. No per-event math can make integer notches
+     pixel-smooth without adding animation.
+  2. *Bad "smoothing" attempt (never committed).* To hide the notches I
+     accumulated a target (`scroll_target_y += 40*notch + accel`) and drained it
+     per-frame at a constant px/sec. That is effectively inertial after-scroll
+     (kept moving long after the gesture) and amplified each notch into a big
+     stepped jump (~40-80px) — the opposite of what was wanted.
+  3. *XI2 integration bugs (Xlibre, real cause of "back and forth").*
+     - `XISelectEvents` for RawMotion on `XIAllMasterDevices` raised
+       `BadValue (XInputExtension minor 46, value 0xb)` on this Xlibre server,
+       which terminated the app (X error). Fixed by: only init when the SDL video
+       driver is `x11`; require XI2 >= 2.1; query ALL devices but prefer
+       **slave/floating physical pointers** (scroll valuators live on physical
+       devices, not masters — selecting/registering masters+slaves doubled work);
+       try select strategies (AllMasterDevices+hierarchy, then without hierarchy,
+       then AllDevices) and trap X errors with `XSetErrorHandler` + `XSync`,
+       falling back to SDL wheel instead of crashing.
+     - **The back-and-forth:** XI2 `XIRawEvent` raw valuators are **relative
+       deltas per event**, not absolute accumulators. I incorrectly treated them
+       as absolute (`delta = v - last_value`), which turned each small delta into
+       alternating +/- noise and wrong magnitude. The log confirmed fractional
+       deltas (`dy = 0.0293 / 0.0586`) but with flipping sign each event.
+- **fix:**
+  - `src/platform/sdl_platform.cpp` (`xi2_*`, `poll_event`, `create`, dtor):
+    add an XInput2 RawMotion smooth-scroll reader (Linux/X11). XI2 symbols are
+    resolved via `dlopen("libXi"/"libX11")` so there is no hard link dependency
+    (this system's libXi/libX11 shared-link chain is broken for direct linking).
+    Discover scroll valuators (`XIScrollClassInfo`) on slave pointer devices,
+    read `XIRawEvent` raw values for those valuator indices, convert
+    `units = value / increment` (relative delta, per notch-unit), and emit a
+    fractional `MouseWheel` event. When XI2 is active, SDL integer wheel events
+    are dropped (replaced by XI2). Guarded to real x11 driver; safe fallback to
+    SDL wheel on any XI2 failure.
+  - `src/browser/app.cpp` (`apply_event` MouseWheel, `clamp_scroll`): scroll is
+    **direct and immediate** (no target/animation, no momentum, no easing).
+    `scroll_y += d * (kBase + kAccel * |d|)` with a small quadratic accel for
+    fast flicks; per-frame `clamp_scroll` only bounds to content. `kBase`/`kAccel`
+    are the tuning knobs (px per wheel notch-unit).
+  - `src/browser/app.h`: scroll state reduced to `scroll_y` only (removed the
+    broken target/rate/velocity fields).
+  - `~/record_screen` (local helper, not in repo): use current `$DISPLAY`
+    (normalized `:72` -> `:72.0`) instead of a hardcoded `:67.0` (this machine's
+    display number increments across sessions).
+- **how to verify / debug:**
+  - Confirm fractional input: `HOUND_SCROLL_DEBUG=1 ./build/src/hound 2>/tmp/s.log`,
+    scroll one direction, then `grep scroll /tmp/s.log | head`. Expect same-sign
+    fractional `dy` (e.g. `0.0293`) and `smooth-scroll enabled (XI2 RawMotion
+    valuators)`. If it prints a fallback reason or no XI2 lines, it's on the SDL
+    integer path.
+  - Confirm no after-scroll: one notch/flick moves a fixed distance and stops.
+- **notes / gotchas:**
+  - X11-only; other platforms keep SDL wheel. XI2 is best-effort and falls back.
+  - The valuator sign: vertical scroll valuator positive == scroll down, which
+    matches the app's `scroll_y += ...` convention (positive = content moves
+    down / view moves down). If a platform inverts, flip in the XI2 block only.
+  - Do NOT reintroduce a target+per-frame drain for "smoothness" — with integer
+    or fractional input it becomes kinetic/after-scroll, which is unwanted here.
+
+---
+
 ## Tokenizer out-of-bounds read on a trailing exponent marker
 
 - **commit:** `be6af2d`
