@@ -41,6 +41,7 @@ class PaintContext {
                const FontContext& fonts,
                const gfx::Rect& area,
                int scroll_y,
+               int scroll_x,
                PaintOptions options = {});
 
   ~PaintContext();
@@ -53,8 +54,9 @@ class PaintContext {
   const PaintOptions& options() const { return options_; }
   const gfx::Rect& area() const { return area_; }
   int scroll_y() const { return scroll_y_; }
+  int scroll_x() const { return scroll_x_; }
 
-  int sx(int doc_x) const { return area_.x + kContentPadding + doc_x; }
+  int sx(int doc_x) const { return area_.x + kContentPadding - scroll_x_ + doc_x; }
   int sy(int doc_y) const { return area_.y + kContentPadding - scroll_y_ + doc_y; }
 
   gfx::Rect screen(const gfx::Rect& doc_rect) const {
@@ -73,6 +75,7 @@ class PaintContext {
   const FontContext& fonts_;
   gfx::Rect area_;
   int scroll_y_;
+  int scroll_x_;
   PaintOptions options_;
   std::vector<gfx::Rect> clips_;
 };
@@ -91,10 +94,12 @@ void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,
                     int scroll_y,
+                    int scroll_x,
                     const FontContext& fonts = {});
 std::string hit_test_link(const layout::DocumentLayout& doc,
                           const gfx::Rect& area,
                           int scroll_y,
+                          int scroll_x,
                           int x,
                           int y,
                           const FontContext& fonts = {});

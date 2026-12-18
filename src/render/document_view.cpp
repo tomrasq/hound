@@ -471,11 +471,12 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
 std::string hit_test_box(const layout::Box& box,
                          const gfx::Rect& area,
                          int scroll_y,
+                         int scroll_x,
                          int x,
                          int y) {
   if (box.display == layout::BoxDisplay::None ||
       box.display == layout::BoxDisplay::Inline) return {};
-  const int ox = area.x + kContentPadding + box.content_box.x;
+  const int ox = area.x + kContentPadding - scroll_x + box.content_box.x;
   const int oy = area.y + kContentPadding - scroll_y + box.content_box.y;
 
   for (const auto& lb : box.line_boxes) {
@@ -491,7 +492,7 @@ std::string hit_test_box(const layout::Box& box,
   for (const auto& child : box.children) {
     if (child->display == layout::BoxDisplay::Block ||
         child->display == layout::BoxDisplay::Flex) {
-      if (auto href = hit_test_box(*child, area, scroll_y, x, y); !href.empty()) return href;
+      if (auto href = hit_test_box(*child, area, scroll_y, scroll_x, x, y); !href.empty()) return href;
     }
   }
   return {};
@@ -503,11 +504,13 @@ PaintContext::PaintContext(platform::SdlPlatform& platform,
                            const FontContext& fonts,
                            const gfx::Rect& area,
                            int scroll_y,
+                           int scroll_x,
                            PaintOptions options)
     : platform_(platform),
       fonts_(fonts),
       area_(area),
       scroll_y_(scroll_y),
+      scroll_x_(scroll_x),
       options_(options),
       clips_{area} {
   platform_.set_clip(area_);
@@ -558,8 +561,9 @@ void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,
                     int scroll_y,
+                    int scroll_x,
                     const FontContext& fonts) {
-  PaintContext ctx(platform, fonts, area, scroll_y, paint_options_from_env());
+  PaintContext ctx(platform, fonts, area, scroll_y, scroll_x, paint_options_from_env());
 
   // CSS background propagation: the root element's background paints the
   // canvas; if it is transparent, fall back to body. The source box's own
@@ -593,10 +597,11 @@ void paint_document(platform::SdlPlatform& platform,
 std::string hit_test_link(const layout::DocumentLayout& doc,
                           const gfx::Rect& area,
                           int scroll_y,
+                          int scroll_x,
                           int x,
                           int y,
                           const FontContext& /*fonts*/) {
-  return hit_test_box(doc.root, area, scroll_y, x, y);
+  return hit_test_box(doc.root, area, scroll_y, scroll_x, x, y);
 }
 
 } // namespace hound::render

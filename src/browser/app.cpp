@@ -388,6 +388,7 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
     state.has_document = false;
     state.document = {};
     state.scroll_y = 0.0f;
+    state.scroll_x = 0.0f;
     return state;
   }
 
@@ -401,13 +402,15 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
   state.status = "Loaded: " + state.current_url;
   state.scroll_y = 0.0f;
+  state.scroll_x = 0.0f;
   return state;
 }
 
 // Keep scroll position inside the document bounds. (Scrolling is applied
 // directly on wheel events; no target/animation.)
-void clamp_scroll(AppState& state, float max_scroll) {
-  state.scroll_y = std::clamp(state.scroll_y, 0.0f, max_scroll);
+void clamp_scroll(AppState& state, float max_scroll_y, float max_scroll_x) {
+  state.scroll_y = std::clamp(state.scroll_y, 0.0f, max_scroll_y);
+  state.scroll_x = std::clamp(state.scroll_x, 0.0f, max_scroll_x);
 }
 
 AppState handle_key(AppState state, const platform::KeyDown& key, platform::SdlPlatform& platform) {
@@ -521,8 +524,8 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
 
           if (gfx::contains(layout.content_area, e.x, e.y) && state.has_document) {
             const auto href = hound::render::hit_test_link(
-                state.document, layout.content_area, static_cast<int>(state.scroll_y), e.x, e.y,
-                g_fonts);
+                state.document, layout.content_area, static_cast<int>(state.scroll_y),
+                static_cast<int>(state.scroll_x), e.x, e.y, g_fonts);
             if (!href.empty()) {
               std::string target = href;
               if (const auto base = hound::url::parse(state.current_url)) {
@@ -557,13 +560,16 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
             // Distance is proportional to the wheel delta with a small
             // quadratic term so faster flicks travel farther (acceleration),
             // while a slow single notch stays precise.
-            const float d = e.y;
-            const float ad = std::fabs(d);
-            if (ad > 1e-4f) {
-              constexpr float kBase = 36.0f;   // px per wheel unit
-              constexpr float kAccel = 8.0f;   // extra px per unit^2 (accel)
-              state.scroll_y += d * (kBase + kAccel * ad);
-            }
+            constexpr float kBase = 36.0f;   // px per wheel unit
+            constexpr float kAccel = 8.0f;   // extra px per unit^2 (accel)
+            const auto scroll_delta = [&](float d, float& scroll) {
+              const float ad = std::fabs(d);
+              if (ad > 1e-4f) {
+                scroll += d * (kBase + kAccel * ad);
+              }
+            };
+            scroll_delta(e.y, state.scroll_y);
+            scroll_delta(e.x, state.scroll_x);
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::TextInput>) {
@@ -620,7 +626,7 @@ void render(platform::SdlPlatform& platform, const AppState& state) {
   platform.set_clip(layout.content_area);
   if (state.has_document) {
     hound::render::paint_document(platform, layout.content_area, state.document,
-                                  static_cast<int>(state.scroll_y), g_fonts);
+                                  static_cast<int>(state.scroll_y), static_cast<int>(state.scroll_x), g_fonts);
   } else {
     platform.fill_rect(layout.content_area, gfx::rgb(250, 250, 248));
     hound::text::draw_text(draw_rect, "No document loaded.", layout.content_area.x + 24,
@@ -703,8 +709,10 @@ int run() {
         ui::url_scroll_for_cursor(state.url_bar, state.url_scroll, visible_chars);
 
     const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_fonts);
-    const float max_scroll = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
-    clamp_scroll(state, max_scroll);
+    const int content_w = state.document.root.margin_box.w;
+    const float max_scroll_y = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
+    const float max_scroll_x = std::max(0.0f, static_cast<float>(content_w - layout.content_area.w + 40));
+    clamp_scroll(state, max_scroll_y, max_scroll_x);
 
     render(*platform, state);
     } catch (const std::bad_alloc& e) {

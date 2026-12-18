@@ -20,6 +20,7 @@ struct AppState {
   layout::DocumentLayout document;
   bool has_document = false;
   float scroll_y = 0.0f;  // rendered scroll position (pixels)
+  float scroll_x = 0.0f;  // rendered horizontal scroll position (pixels)
   std::vector<std::string> history_back;
   std::vector<std::string> history_forward;
   bool url_dragging = false;
