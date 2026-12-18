@@ -234,6 +234,41 @@ static void test_position_z_index() {
     CHECK(ch[3]->style.z_index == 0);  // auto (unset -> 0)
 }
 
+// `position: fixed` positions against the viewport (the containing width
+// passed to layout_boxes), not against the document root's padding box, and
+// its inline text flows into line boxes instead of being treated as
+// out-of-flow itself.
+static void test_position_fixed() {
+    std::cout << "test_position_fixed" << std::endl;
+    auto dl = layout_html(
+        "<html><body>"
+        "<div style=\"position:fixed; top:10px; right:10px; width:100px; height:50px;\">fixed box</div>"
+        "</body></html>",
+        800);
+    const layout::Box* body = find_box(dl.root, "body");
+    const layout::Box* fixed = body ? find_child(*body, "div") : nullptr;
+    CHECK(body && fixed);
+    if (!body || !fixed) return;
+
+    // Fixed box is positioned against the viewport width (containing_width):
+    // right:10px, width:100px → content right edge at 800-10=790, left edge
+    // at 790-100=690.
+    CHECK(fixed->content_box.x == 690);
+    CHECK(fixed->content_box.y == 10);  // top:10px
+    CHECK(fixed->content_box.w == 100);
+    CHECK(fixed->content_box.h == 50);
+
+    // Its inline text flows into line boxes (not dropped as out-of-flow).
+    CHECK(fixed->line_boxes.size() >= 1);
+    bool saw_text = false;
+    for (const auto& lb : fixed->line_boxes) {
+        for (const auto& run : lb.runs) {
+            if (!run.text.empty()) saw_text = true;
+        }
+    }
+    CHECK(saw_text);
+}
+
 // Vertical rhythm for basic text tags: headings get UA font-size/margins,
 // paragraphs are separated, hr gets breathing room, lists indent via padding,
 // and adjacent boxes never overlap.
@@ -463,6 +498,7 @@ int main() {
     test_flex_wrap();
     test_position_relative();
     test_position_absolute();
+    test_position_fixed();
     test_position_z_index();
     test_vertical_rhythm();
     test_inline_line_height();

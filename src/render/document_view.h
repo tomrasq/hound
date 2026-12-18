@@ -56,8 +56,19 @@ class PaintContext {
   int scroll_y() const { return scroll_y_; }
   int scroll_x() const { return scroll_x_; }
 
-  int sx(int doc_x) const { return area_.x + kContentPadding - scroll_x_ + doc_x; }
-  int sy(int doc_y) const { return area_.y + kContentPadding - scroll_y_ + doc_y; }
+  int sx(int doc_x) const {
+    return viewport_relative ? (area_.x + kContentPadding + doc_x)
+                             : (area_.x + kContentPadding - scroll_x_ + doc_x);
+  }
+  int sy(int doc_y) const {
+    return viewport_relative ? (area_.y + kContentPadding + doc_y)
+                             : (area_.y + kContentPadding - scroll_y_ + doc_y);
+  }
+
+  // When true, sx()/sy()/screen()/fill()/push_clip() skip the scroll offset
+  // and paint directly in screen space relative to the content area origin.
+  // Used for position: fixed elements, which are viewport-relative in layout.
+  bool viewport_relative = false;
 
   gfx::Rect screen(const gfx::Rect& doc_rect) const {
     return gfx::Rect{sx(doc_rect.x), sy(doc_rect.y), doc_rect.w, doc_rect.h};
