@@ -304,6 +304,88 @@ static void test_overflow_clip() {
     CHECK(clip_count == 1);
 }
 
+// Combined positioning: relative offset from normal flow, absolute against
+// nearest positioned ancestor, fixed against viewport.
+static void test_positioning_combined() {
+    std::cout << "test_positioning_combined" << std::endl;
+    auto doc = html::parse(
+        "<html><body>"
+        "<div style=\"position:relative; width:300px; height:200px;\">"
+        "  <div style=\"position:relative; top:10px; left:20px;\">rel child</div>"
+        "  <div style=\"position:absolute; top:30px; left:40px; width:60px; height:40px;\">abs child</div>"
+        "</div>"
+        "<div style=\"position:fixed; top:10px; right:10px; width:80px; height:40px;\">fixed box</div>"
+        "</body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics(), 800, 600);
+
+    const layout::Box* body = find_box(dl.root, "body");
+    CHECK(body != nullptr);
+    if (!body) return;
+
+    // Find the relative container div (first div child of body)
+    const layout::Box* container = nullptr;
+    for (const auto& child : body->children) {
+        if (child->tag == "div" && child->style.position == css::Position::Relative) {
+            container = child.get();
+            break;
+        }
+    }
+    CHECK(container != nullptr);
+    if (!container) return;
+
+    // Find rel child: offset from its normal flow position by (20, 10)
+    const layout::Box* rel_child = nullptr;
+    for (const auto& child : container->children) {
+        if (child->style.position == css::Position::Relative) {
+            rel_child = child.get();
+            break;
+        }
+    }
+    CHECK(rel_child != nullptr);
+    if (rel_child) {
+        // Container content starts at (8,8). Relative offset moves content
+        // box by left:20px, top:10px → (8+20, 8+10) = (28, 18).
+        CHECK(rel_child->content_box.x == 28);   // container x(8) + left offset(20)
+        CHECK(rel_child->content_box.y == 18);   // container y(8) + top offset(10)
+    }
+
+    // Find abs child: positioned relative to container's padding box
+    const layout::Box* abs_child = nullptr;
+    for (const auto& child : container->children) {
+        if (child->style.position == css::Position::Absolute) {
+            abs_child = child.get();
+            break;
+        }
+    }
+    CHECK(abs_child != nullptr);
+    if (abs_child) {
+        // Container padding box starts at (8,8). left:40px → 8+40=48,
+        // top:30px → 8+30=38.
+        CHECK(abs_child->content_box.x == 48);   // container padding x(8) + left(40)
+        CHECK(abs_child->content_box.y == 38);   // container padding y(8) + top(30)
+        CHECK(abs_child->content_box.w == 60);   // explicit width
+        CHECK(abs_child->content_box.h == 40);   // explicit height
+    }
+
+    // Find fixed div: positioned against viewport (800px wide)
+    const layout::Box* fixed_div = nullptr;
+    for (const auto& child : body->children) {
+        if (child->tag == "div" && child->style.position == css::Position::Fixed) {
+            fixed_div = child.get();
+            break;
+        }
+    }
+    CHECK(fixed_div != nullptr);
+    if (fixed_div) {
+        // right:10px means right edge at 800-10=790, left edge at 790-80=710
+        CHECK(fixed_div->content_box.x == 710);
+        CHECK(fixed_div->content_box.y == 10);   // top:10px
+        CHECK(fixed_div->content_box.w == 80);
+        CHECK(fixed_div->content_box.h == 40);
+    }
+}
+
 // Vertical rhythm for basic text tags: headings get UA font-size/margins,
 // paragraphs are separated, hr gets breathing room, lists indent via padding,
 // and adjacent boxes never overlap.
@@ -534,6 +616,7 @@ int main() {
     test_position_relative();
     test_position_absolute();
     test_position_fixed();
+    test_positioning_combined();
     test_overflow_clip();
     test_position_z_index();
     test_vertical_rhythm();

@@ -147,6 +147,7 @@ std::string welcome_html() {
       <li><a href="file:///home/tomrasq/dev/hound/tests/test_pages/text.html">Text</a> — inline/block text, sizing, margin, padding, proportions</li>
       <li><a href="file:///home/tomrasq/dev/hound/tests/test_pages/box_model.html">Box model</a> — sizing, margin, padding, position, z-index</li>
       <li><a href="file:///home/tomrasq/dev/hound/tests/test_pages/flex.html">Flexbox</a> — flex-wrap, direction, justify, align, grow/shrink/basis, order</li>
+      <li><a href="file:///home/tomrasq/dev/hound/tests/test_pages/position.html">Position</a> — relative, absolute, fixed, z-index stacking</li>
     </ul>
   </body>
 </html>
