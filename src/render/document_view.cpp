@@ -396,6 +396,16 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
   const int ox = box.content_box.x;
   const int oy = box.content_box.y;
 
+  // Overflow clipping: clip content (text runs + children) to the padding box
+  // when overflow is not visible. Background/border paint above is NOT clipped,
+  // matching CSS where overflow establishes a clip on the padding edge.
+  const bool needs_clip =
+      box.style.overflow_x != css::Overflow::Visible ||
+      box.style.overflow_y != css::Overflow::Visible;
+  if (needs_clip) {
+    ctx.push_clip(box.padding_box);
+  }
+
   for (const auto& lb : box.line_boxes) {
     const int line_top = oy + lb.y;
     // Group consecutive runs with matching inline decorations so backgrounds,
@@ -468,6 +478,9 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
     for (const auto* c : negative) paint_one(c);
     for (const auto* c : normal) paint_one(c);
     for (const auto* c : positive) paint_one(c);
+  }
+  if (needs_clip) {
+    ctx.pop_clip();
   }
 }
 

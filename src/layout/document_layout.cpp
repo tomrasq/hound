@@ -1203,7 +1203,11 @@ static css::ComputedStyle css_style_from_resolver(
   out.float_ = (s.float_ == css::Float::Left) ? css::Float::Left
               : (s.float_ == css::Float::Right) ? css::Float::Right
               : css::Float::None;
-  
+
+  // Overflow: bridge from engine enum to DTO enum (same underlying values).
+  out.overflow_x = s.overflow_x;
+  out.overflow_y = s.overflow_y;
+
   return out;
 }
 

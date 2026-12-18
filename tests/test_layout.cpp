@@ -272,6 +272,38 @@ static void test_position_fixed() {
     CHECK(saw_text);
 }
 
+// Overflow values (hidden/scroll/auto/clip) bridge from the resolver to the
+// layout DTO and clip content to the padding box at paint time.
+static void test_overflow_clip() {
+    std::cout << "test_overflow_clip" << std::endl;
+    auto doc = html::parse(
+        "<html><body>"
+        "<div style=\"overflow:hidden; width:100px; height:50px;\">overflowing content</div>"
+        "<div style=\"overflow:scroll; width:100px; height:50px;\">scrolling content</div>"
+        "<div style=\"overflow:auto; width:100px; height:50px;\">auto content</div>"
+        "<div style=\"overflow:clip; width:100px; height:50px;\">clip content</div>"
+        "</body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+
+    const layout::Box* body = find_box(dl.root, "body");
+    CHECK(body != nullptr);
+    if (!body) return;
+
+    int hidden_count = 0, scroll_count = 0, auto_count = 0, clip_count = 0;
+    for (const auto& child : body->children) {
+        if (child->tag != "div") continue;
+        if (child->style.overflow_x == css::Overflow::Hidden) hidden_count++;
+        if (child->style.overflow_x == css::Overflow::Scroll) scroll_count++;
+        if (child->style.overflow_x == css::Overflow::Auto) auto_count++;
+        if (child->style.overflow_x == css::Overflow::Clip) clip_count++;
+    }
+    CHECK(hidden_count == 1);
+    CHECK(scroll_count == 1);
+    CHECK(auto_count == 1);
+    CHECK(clip_count == 1);
+}
+
 // Vertical rhythm for basic text tags: headings get UA font-size/margins,
 // paragraphs are separated, hr gets breathing room, lists indent via padding,
 // and adjacent boxes never overlap.
@@ -502,6 +534,7 @@ int main() {
     test_position_relative();
     test_position_absolute();
     test_position_fixed();
+    test_overflow_clip();
     test_position_z_index();
     test_vertical_rhythm();
     test_inline_line_height();

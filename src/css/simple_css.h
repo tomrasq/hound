@@ -81,6 +81,11 @@ struct ComputedStyle {
   int order = 0;
 
   Float float_ = Float::None;
+
+  // Overflow: Visible = no clipping (default), Hidden/Clip/Scroll/Auto clip
+  // contents to the padding box. Scroll/Auto additionally allow scrolling.
+  Overflow overflow_x = Overflow::Visible;
+  Overflow overflow_y = Overflow::Visible;
 };
 
 // Resolved border helpers: per-side values override the uniform shorthand.
