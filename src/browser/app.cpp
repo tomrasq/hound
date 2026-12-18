@@ -712,7 +712,7 @@ int run() {
         ui::url_scroll_for_cursor(state.url_bar, state.url_scroll, visible_chars);
 
     const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_fonts);
-    const int content_w = state.document.root.margin_box.w;
+    const int content_w = hound::render::document_width(state.document);
     const float max_scroll_y = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
     const float max_scroll_x = std::max(0.0f, static_cast<float>(content_w - layout.content_area.w + 40));
     clamp_scroll(state, max_scroll_y, max_scroll_x);

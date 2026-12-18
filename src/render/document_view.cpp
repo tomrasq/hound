@@ -580,6 +580,20 @@ int document_height(const layout::DocumentLayout& doc, int /*content_width*/,
   return doc.root.margin_box.h;
 }
 
+// Document width: the rightmost edge of any box's margin box, so that
+// horizontally overflowing content (e.g. a 2000px-wide div in an 800px
+// viewport) is included in the scrollable area. root.margin_box.w alone only
+// covers normal-flow width and misses overflowing descendants.
+int document_width(const layout::DocumentLayout& doc) {
+  int w = doc.root.margin_box.w;
+  std::function<void(const layout::Box&)> scan = [&](const layout::Box& b) {
+    w = std::max(w, b.margin_box.x + b.margin_box.w);
+    for (const auto& c : b.children) scan(*c);
+  };
+  scan(doc.root);
+  return w;
+}
+
 void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,

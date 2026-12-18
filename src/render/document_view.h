@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
 
 #include "gfx/primitives.h"
 #include "layout/document_layout.h"
@@ -13,7 +14,7 @@ namespace hound::render {
 
 // Uniform inset applied to document content (text, box decorations) within the
 // content area, and subtracted from the width passed to box layout.
-inline constexpr int kContentPadding = 24;
+inline constexpr int kContentPadding = 8;
 
 // Collection of loaded fonts keyed by generic family name. Fonts are cached
 // by (family, pixel_size) in Font::load_family, so for_family is cheap to call
@@ -101,6 +102,7 @@ int measure_inline_ascent(const FontContext& fonts, const layout::Box& box);
 
 int document_height(const layout::DocumentLayout& doc, int content_width,
                     const FontContext& fonts = {});
+int document_width(const layout::DocumentLayout& doc);
 void paint_document(platform::SdlPlatform& platform,
                     const gfx::Rect& area,
                     const layout::DocumentLayout& doc,
