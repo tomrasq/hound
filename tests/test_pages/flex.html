@@ -1,0 +1,152 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Flexbox Test</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; font-size: 16px; }
+
+  .flex-container {
+    display: flex;
+    width: 500px;
+    border: 2px solid #333;
+    margin: 20px 0;
+    padding: 10px;
+  }
+
+  .flex-item {
+    border: 1px solid #333;
+    padding: 8px;
+    background-color: #ddd;
+  }
+
+  /* flex-wrap */
+  .wrap { flex-wrap: wrap; }
+  .nowrap { flex-wrap: nowrap; }
+
+  /* flex-direction */
+  .row { flex-direction: row; }
+  .column { flex-direction: column; height: 400px; }
+
+  /* justify-content */
+  .justify-start { justify-content: flex-start; }
+  .justify-center { justify-content: center; }
+  .justify-end { justify-content: flex-end; }
+  .justify-between { justify-content: space-between; }
+  .justify-around { justify-content: space-around; }
+
+  /* align-items */
+  .align-start { align-items: flex-start; }
+  .align-center { align-items: center; }
+  .align-end { align-items: flex-end; }
+  .align-stretch { align-items: stretch; }
+
+  /* flex-grow / flex-shrink / flex-basis */
+  .grow-0 { flex-grow: 0; }
+  .grow-1 { flex-grow: 1; }
+  .grow-2 { flex-grow: 2; }
+  .shrink-0 { flex-shrink: 0; }
+  .shrink-1 { flex-shrink: 1; }
+  .basis-100 { flex-basis: 100px; }
+  .basis-200 { flex-basis: 200px; }
+
+  /* align-self */
+  .align-self-start { align-self: flex-start; }
+  .align-self-center { align-self: center; }
+  .align-self-end { align-self: flex-end; }
+
+  /* order */
+  .order-neg1 { order: -1; }
+  .order-0 { order: 0; }
+  .order-1 { order: 1; }
+  .order-2 { order: 2; }
+</style>
+</head>
+<body>
+  <h1>Flexbox Test</h1>
+  <p>Test flex-wrap, flex-direction, justify-content, align-items, flex-grow/shrink/basis, align-self, and order.</p>
+
+  <h2>flex-wrap</h2>
+  <div class="flex-container row wrap">
+    <div class="flex-item">Item 1</div>
+    <div class="flex-item">Item 2</div>
+    <div class="flex-item">Item 3</div>
+    <div class="flex-item">Item 4</div>
+    <div class="flex-item">Item 5</div>
+  </div>
+  <div class="flex-container row nowrap">
+    <div class="flex-item">Item 1</div>
+    <div class="flex-item">Item 2</div>
+    <div class="flex-item">Item 3</div>
+    <div class="flex-item">Item 4</div>
+    <div class="flex-item">Item 5</div>
+  </div>
+
+  <h2>flex-direction</h2>
+  <div class="flex-container row">
+    <div class="flex-item">Row: Item 1</div>
+    <div class="flex-item">Row: Item 2</div>
+    <div class="flex-item">Row: Item 3</div>
+  </div>
+  <div class="flex-container column">
+    <div class="flex-item">Column: Item 1</div>
+    <div class="flex-item">Column: Item 2</div>
+    <div class="flex-item">Column: Item 3</div>
+  </div>
+
+  <h2>justify-content</h2>
+  <div class="flex-container row justify-start"><div class="flex-item">Start</div><div class="flex-item">Start</div></div>
+  <div class="flex-container row justify-center"><div class="flex-item">Center</div><div class="flex-item">Center</div></div>
+  <div class="flex-container row justify-end"><div class="flex-item">End</div><div class="flex-item">End</div></div>
+  <div class="flex-container row justify-between"><div class="flex-item">Between</div><div class="flex-item">Between</div></div>
+  <div class="flex-container row justify-around"><div class="flex-item">Around</div><div class="flex-item">Around</div></div>
+
+  <h2>align-items</h2>
+  <div class="flex-container row align-start" style="height: 100px;">
+    <div class="flex-item">Start</div><div class="flex-item" style="height: 60px;">Start (taller)</div>
+  </div>
+  <div class="flex-container row align-center" style="height: 100px;">
+    <div class="flex-item">Center</div><div class="flex-item" style="height: 60px;">Center (taller)</div>
+  </div>
+  <div class="flex-container row align-end" style="height: 100px;">
+    <div class="flex-item">End</div><div class="flex-item" style="height: 60px;">End (taller)</div>
+  </div>
+  <div class="flex-container row align-stretch" style="height: 100px;">
+    <div class="flex-item">Stretch</div><div class="flex-item">Stretch (taller)</div>
+  </div>
+
+  <h2>flex-grow</h2>
+  <div class="flex-container row">
+    <div class="flex-item grow-0">grow: 0</div>
+    <div class="flex-item grow-1">grow: 1</div>
+    <div class="flex-item grow-2">grow: 2</div>
+  </div>
+
+  <h2>flex-shrink</h2>
+  <div class="flex-container row nowrap">
+    <div class="flex-item shrink-0 basis-200">shrink: 0, basis: 200px</div>
+    <div class="flex-item shrink-1 basis-200">shrink: 1, basis: 200px</div>
+  </div>
+
+  <h2>flex-basis</h2>
+  <div class="flex-container row">
+    <div class="flex-item basis-100">basis: 100px</div>
+    <div class="flex-item basis-200">basis: 200px</div>
+  </div>
+
+  <h2>align-self</h2>
+  <div class="flex-container row align-stretch" style="height: 100px;">
+    <div class="flex-item align-self-start">align-self: start</div>
+    <div class="flex-item align-self-center">align-self: center</div>
+    <div class="flex-item align-self-end">align-self: end</div>
+  </div>
+
+  <h2>order</h2>
+  <div class="flex-container row">
+    <div class="flex-item order-2">order: 2</div>
+    <div class="flex-item order-1">order: 1</div>
+    <div class="flex-item order-0">order: 0</div>
+    <div class="flex-item order-neg1">order: -1</div>
+  </div>
+</body>
+</html>

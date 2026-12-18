@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Box Model Test</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; font-size: 16px; }
+
+  /* Box-sizing: border-box */
+  .box-border-box {
+    width: 300px;
+    box-sizing: border-box;
+    padding: 20px;
+    border: 5px solid #333;
+    background-color: #e8f4fd;
+    margin: 20px 0;
+  }
+  .box-content-box {
+    width: 300px;
+    box-sizing: content-box;
+    padding: 20px;
+    border: 5px solid #333;
+    background-color: #f8e8e8;
+    margin: 20px 0;
+  }
+
+  /* Margins */
+  .margin-top-20 { margin-top: 20px; background-color: #d7ffd7; }
+  .margin-bottom-30 { margin-bottom: 30px; background-color: #d7d7ff; }
+  .margin-auto {
+    width: 200px;
+    margin-left: auto;
+    margin-right: auto;
+    background-color: #ffd7d7;
+  }
+
+  /* Padding */
+  .padding-10 { padding: 10px; background-color: #ffd700; }
+  .padding-20 { padding: 20px; background-color: #d7ffd7; }
+  .padding-30 { padding: 30px; background-color: #d7d7ff; }
+
+  /* Positioning */
+  .position-relative {
+    position: relative;
+    top: 20px;
+    left: 40px;
+    width: 150px;
+    height: 80px;
+    background-color: #d7ffd7;
+    border: 2px solid #333;
+  }
+  .position-absolute {
+    position: absolute;
+    top: 40px;
+    left: 300px;
+    width: 120px;
+    height: 60px;
+    background-color: #ffd7d7;
+    border: 2px solid #333;
+  }
+  .position-fixed {
+    position: fixed;
+    top: 10px;
+    right: 10px;
+    width: 100px;
+    height: 50px;
+    background-color: #d7d7ff;
+    border: 2px solid #333;
+  }
+
+  /* z-index stacking */
+  .z-container {
+    position: relative;
+    width: 200px;
+    height: 200px;
+    margin: 40px 0;
+  }
+  .z-neg1 {
+    position: absolute;
+    z-index: -1;
+    top: 10px;
+    left: 10px;
+    width: 100px;
+    height: 100px;
+    background-color: #d7d7ff;
+    border: 2px solid #333;
+  }
+  .z-auto {
+    position: absolute;
+    z-index: auto;
+    top: 30px;
+    left: 30px;
+    width: 100px;
+    height: 100px;
+    background-color: #ffd7d7;
+    border: 2px solid #333;
+  }
+  .z-pos1 {
+    position: absolute;
+    z-index: 1;
+    top: 50px;
+    left: 50px;
+    width: 100px;
+    height: 100px;
+    background-color: #ffd700;
+    border: 2px solid #333;
+  }
+</style>
+</head>
+<body>
+  <h1>Box Model Test</h1>
+  <p>Test box sizing, margins, padding, positioning, and z-index stacking.</p>
+
+  <h2>Box sizing</h2>
+  <div class="box-border-box">border-box: width: 300px includes padding (20px) + border (5px)</div>
+  <div class="box-content-box">content-box: width: 300px is content only, padding/border added on top</div>
+
+  <h2>Margins</h2>
+  <div class="margin-top-20">Div with margin-top: 20px</div>
+  <div class="margin-bottom-30">Div with margin-bottom: 30px</div>
+  <div class="margin-auto">Div with margin: auto (centered)</div>
+
+  <h2>Padding</h2>
+  <div class="padding-10">Div with padding: 10px</div>
+  <div class="padding-20">Div with padding: 20px</div>
+  <div class="padding-30">Div with padding: 30px</div>
+
+  <h2>Positioning</h2>
+  <div class="position-relative">position: relative; top: 20px; left: 40px</div>
+  <div class="position-absolute">position: absolute; top: 40px; left: 300px</div>
+  <div class="position-fixed">position: fixed; top: 10px; right: 10px</div>
+
+  <h2>z-index stacking</h2>
+  <div class="z-container">
+    <div class="z-neg1">z-index: -1 (paints first, behind others)</div>
+    <div class="z-auto">z-index: auto/0 (paints in tree order)</div>
+    <div class="z-pos1">z-index: 1 (paints last, on top)</div>
+  </div>
+</body>
+</html>
