@@ -68,14 +68,14 @@ StyleResolver::StyleResolver(const ResolverConfig& config) : config_(config) {
         const char* default_ua = R"CSS(
             html { display: block; }
             body { display: block; margin: 8px; }
-            div, p, header, footer, nav, main, section, article, aside, title, blockquote, form, fieldset, address, figure, figcaption, details, summary, dl, dt, dd, center, hgroup { display: block; }
+            div, header, footer, nav, main, section, article, aside, title, blockquote, form, fieldset, address, figure, figcaption, details, summary, dl, dt, dd, center, hgroup { display: block; }
+            p { display: block; margin: 1em 0; }
             h1 { display: block; font-size: 2em; margin: 0.67em 0; }
             h2 { display: block; font-size: 1.5em; margin: 0.83em 0; }
             h3 { display: block; font-size: 1.17em; margin: 1em 0; }
             h4 { display: block; font-size: 1em; margin: 1.33em 0; }
             h5 { display: block; font-size: 0.83em; margin: 1.67em 0; }
             h6 { display: block; font-size: 0.67em; margin: 2.33em 0; }
-            span, a, strong, em, b, i, u, small, code { display: inline; }
             span, a, strong, em, b, i, u, small, code { display: inline; }
             img { display: inline; }
             br { display: inline; content: "\A"; white-space: pre; }
