@@ -17,7 +17,7 @@ namespace {
 struct Style {
   int scale = 2;
   gfx::Color color{0, 0, 0, 255};
-  int line_gap = 6;
+  int line_gap = 10;
   bool underline = false;
   bool line_through = false;
   std::optional<gfx::Color> background;

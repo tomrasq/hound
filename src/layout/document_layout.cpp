@@ -744,7 +744,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
       }
 
-      layout_box(*child, content_w, content_x, cursor_y + gap, metrics, -1);
+      layout_box(*child, content_w, content_x + child_ml, cursor_y + gap, metrics, -1);
 
       // Auto horizontal margins: center the child within parent's content area
       if (ml_auto && mr_auto) {
