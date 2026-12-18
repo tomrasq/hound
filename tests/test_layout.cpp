@@ -46,6 +46,35 @@ layout::InlineMetrics stub_metrics() {
     return m;
 }
 
+// Approximates the render layer's real line-height: font-size * 1.2, so
+// block spacing can be asserted for mixed heading/paragraph sizes.
+layout::InlineMetrics rhythm_metrics() {
+    layout::InlineMetrics m;
+    m.width = [](const layout::Box&, std::string_view t) -> int {
+        return static_cast<int>(t.size()) * 8;
+    };
+    m.line_height = [](const layout::Box& b) -> int {
+        const int fs = b.style.font_size_px.value_or(16);
+        return static_cast<int>(fs * 1.2);
+    };
+    return m;
+}
+
+const layout::Box* find_child(const layout::Box& parent, const std::string& tag) {
+    for (const auto& c : parent.children) {
+        if (c->tag == tag) return c.get();
+    }
+    return nullptr;
+}
+
+const layout::Box* find_last_child(const layout::Box& parent, const std::string& tag) {
+    const layout::Box* found = nullptr;
+    for (const auto& c : parent.children) {
+        if (c->tag == tag) found = c.get();
+    }
+    return found;
+}
+
 layout::DocumentLayout layout_html(const std::string& html, int containing_width) {
     auto doc = html::parse(html);
     auto dl = layout::build(doc);
@@ -201,6 +230,123 @@ static void test_position_z_index() {
     CHECK(ch[3]->style.z_index == 0);  // auto (unset -> 0)
 }
 
+// Vertical rhythm for basic text tags: headings get UA font-size/margins,
+// paragraphs are separated, hr gets breathing room, lists indent via padding,
+// and adjacent boxes never overlap.
+static void test_vertical_rhythm() {
+    std::cout << "test_vertical_rhythm" << std::endl;
+    auto doc = html::parse(
+        "<html><body>"
+        "<h1>Title</h1><p>Paragraph text.</p><hr><h2>Section</h2>"
+        "<ul><li>one</li><li>two</li></ul>"
+        "<p>After list.</p>"
+        "</body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+
+    const layout::Box* body = find_box(dl.root, "body");
+    CHECK(body != nullptr);
+    if (!body) return;
+    const layout::Box* h1 = find_child(*body, "h1");
+    const layout::Box* p = find_child(*body, "p");
+    const layout::Box* hr = find_child(*body, "hr");
+    const layout::Box* h2 = find_child(*body, "h2");
+    const layout::Box* ul = find_child(*body, "ul");
+    CHECK(h1 && p && hr && h2 && ul);
+    if (!h1 || !p || !hr || !h2 || !ul) return;
+
+    CHECK(h1->style.font_size_px.value_or(0) == 32);
+    CHECK(h2->style.font_size_px.value_or(0) == 24);
+    CHECK(p->style.font_size_px.value_or(16) == 16);
+    CHECK(h1->line_boxes.size() == 1 && h1->line_boxes[0].height == 38);
+    CHECK(h2->line_boxes.size() == 1 && h2->line_boxes[0].height == 28);
+    CHECK(p->line_boxes.size() == 1 && p->line_boxes[0].height == 19);
+
+    const int h1_gap = p->border_box.y - (h1->border_box.y + h1->border_box.h);
+    const int p_gap = hr->border_box.y - (p->border_box.y + p->border_box.h);
+    const int hr_gap = h2->border_box.y - (hr->border_box.y + hr->border_box.h);
+    const int h2_gap = ul->border_box.y - (h2->border_box.y + h2->border_box.h);
+    CHECK(h1_gap >= 16);  // h1 bottom margin ~21px
+    CHECK(p_gap >= 12);   // p bottom margin 16px
+    CHECK(hr_gap >= 12);  // hr + h2 margins
+    CHECK(h2_gap >= 16);  // h2 bottom margin ~19px
+
+    // UA list indentation comes from ul padding-left (40px), not li margin.
+    CHECK(ul->content_box.x - body->content_box.x == 40);
+    const layout::Box* li = find_child(*ul, "li");
+    CHECK(li != nullptr && li->content_box.x == ul->content_box.x);
+
+    // Collapsed margins belong to the parent's margin edge, not inside its
+    // content height: body's border bottom meets the last child's border bottom.
+    const layout::Box* last_p = find_last_child(*body, "p");
+    CHECK(last_p != nullptr);
+    if (last_p) {
+        CHECK(body->border_box.y + body->border_box.h ==
+              last_p->border_box.y + last_p->border_box.h);
+        // body margin-top 8px collapses to h1's 21px; margin-bottom 8px
+        // collapses to the last p's 16px.
+        CHECK(body->margin_box.y == 0);
+        CHECK(body->margin_box.h == body->border_box.h + 21 + 16);
+    }
+}
+
+// Block children must start at margin + padding + border, not at the margin
+// edge: layout_box receives a content-box origin.
+static void test_block_edge_geometry() {
+    std::cout << "test_block_edge_geometry" << std::endl;
+    auto doc = html::parse(R"HTML(
+        <html><body>
+          <div style="margin:20px 0 0 20px; padding:10px;
+                      border:5px solid black; width:100px">x</div>
+        </body></html>)HTML");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+
+    const layout::Box* body = find_box(dl.root, "body");
+    const layout::Box* d = body ? find_child(*body, "div") : nullptr;
+    CHECK(body && d);
+    if (!body || !d) return;
+
+    // body margin-top 8px collapses with the div's 20px margin.
+    CHECK(d->border_box.x == body->content_box.x + 20);
+    CHECK(d->padding_box.x == d->border_box.x + 5);
+    CHECK(d->content_box.x == d->padding_box.x + 10);
+    CHECK(d->border_box.y == body->border_box.y);
+    CHECK(d->padding_box.y == d->border_box.y + 5);
+    CHECK(d->content_box.y == d->padding_box.y + 10);
+}
+
+// Auto horizontal margins center a block and respect padding/border frames.
+static void test_block_auto_margins() {
+    std::cout << "test_block_auto_margins" << std::endl;
+    auto doc = html::parse(R"HTML(
+        <html><body>
+          <div style="width:100px; margin-left:auto; margin-right:auto">x</div>
+        </body></html>)HTML");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+
+    const layout::Box* body = find_box(dl.root, "body");
+    const layout::Box* d = body ? find_child(*body, "div") : nullptr;
+    CHECK(body && d);
+    if (!body || !d) return;
+    CHECK(d->content_box.x ==
+          body->content_box.x + (body->content_box.w - d->content_box.w) / 2);
+}
+
+// A larger inline span grows the struck line box so text cannot overlap.
+static void test_inline_line_height() {
+    std::cout << "test_inline_line_height" << std::endl;
+    auto doc = html::parse(
+        "<html><body><p>normal <span style=\"font-size:24px\">large span</span> normal</p></body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+    const layout::Box* p = find_box(dl.root, "p");
+    CHECK(p != nullptr);
+    if (!p || p->line_boxes.empty()) return;
+    CHECK(p->line_boxes[0].height == 28);  // 24px * 1.2
+}
+
 // Image loading: a small PNG decodes to the expected RGBA dimensions.
 static void test_image_load() {
     std::cout << "test_image_load" << std::endl;
@@ -232,6 +378,10 @@ int main() {
     test_position_relative();
     test_position_absolute();
     test_position_z_index();
+    test_vertical_rhythm();
+    test_inline_line_height();
+    test_block_edge_geometry();
+    test_block_auto_margins();
     test_image_load();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;

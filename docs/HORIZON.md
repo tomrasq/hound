@@ -10,8 +10,8 @@ work lands, and link new plans back here.
 defines module-boundary targets; [roadmap.md](roadmap.md) the feature backlog;
 [painting-plan.md](painting-plan.md) the paint-layer plan.
 
-**Last reviewed:** 2026-12-16 (after `d75ec80` — computed-style fixes, on top
-of tag `v0.1-proto`).
+**Last reviewed:** 2026-12-18 (after text-flow/vertical-rhythm and block-edge
+fixes, on top of tag `v0.1-proto`).
 
 ---
 
@@ -37,8 +37,8 @@ Rough estimate: **~20% of "renders static content pages correctly," ~5% of
 | HTML | Tokenizer → DOM: void/rawtext elements, entities, UTF-8, comments | `html/` |
 | DOM | Node tree, parent pointers, attributes — standalone lib (`hound_dom`) | `dom/` |
 | CSS (legacy, wired into browser) | Selectors, specificity + rightmost-keyword index, cascade, ~40 properties, flex props, floats | `css/simple_css.cpp` |
-| CSS (new, tests green, NOT yet wired) | Spec-ordered strict tokenizer, recursive-descent parser (selectors, at-rules, multi-part values, specificity, `!important` parse), style resolver, 6/6 tests | `css_engine/` |
-| Layout | Block/inline/flex boxes, margin collapse, line boxes with word-wrap, flexbox, floats (position only), percent sizes | `layout/` |
+| CSS (new, wired, source of truth) | Spec-ordered tokenizer/parser, style resolver (cascade, inheritance, shorthands, UA defaults, `@media`), rightmost-key selector index; `layout::build` bridges it into layout DTOs | `css_engine/` |
+| Layout | Block/inline/flex boxes, UA-like text rhythm, margin collapse to parent margin edges, line boxes with word-wrap and per-run height, block edge geometry (`margin`/`padding`/`border`), flexbox, floats (position only), percent sizes | `layout/` |
 | Text | FreeType via fontconfig, weight matching, CSS font-size scaling, baseline metrics, alpha-blended runs, bitmap fallback | `text/` |
 | Paint | Phases 0–2: `PaintContext`, debug overlays, per-side borders, bg propagation, list markers, `<hr>`, continuous inline decorations | `render/` |
 
@@ -98,10 +98,11 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [ ] B.2 `charset`/encoding detection, `<base href>`, full entity table.
 
 ### Phase C — CSS completeness (the big one for "looks right")
-- [ ] C.1 UA stylesheet + real cascade (origin → `!important` inversion →
-  specificity → order) in the resolver.
-- [ ] C.2 `@media` evaluation (viewport width/height, orientation) and
-  `@import` fetching. (Parsing already exists in `css_engine`.)
+- [x] C.1 UA stylesheet + real cascade in the resolver. *(UA defaults for
+  block/inline/heading/list/`hr` text rhythm; two-pass `!important`, specificity,
+  rightmost-key index, inheritance, shorthands. See `FIXES.md`.)*
+- [~] C.2 `@media` evaluation wired into the resolver cascade with real viewport
+  dimensions; `@import` fetching still deferred.
 - [ ] C.3 Shorthand expansion: `border`, `margin`, `padding`, `font`,
   `background`.
 - [ ] C.4 `calc()`, `var()`/custom properties, `min()/max()/clamp()`
@@ -115,30 +116,32 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [~] D.1 `box-sizing: border-box`; negative margins; `overflow`
   hidden/scroll/clip (+ scrollbars later). *(box-sizing done — content +
   percent widths resolve through the bridge into `resolve_content_width`;
-  new `tests/test_layout.cpp` asserts content/border box geometry. Remaining:
-  negative margins, overflow.)*
+  new `tests/test_layout.cpp` asserts content/border box geometry, explicit
+  `auto` centering, and block children placed at margin + padding + border.
+  Remaining: negative margins, overflow.)*
 - [~] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
   `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
   *(Geometry done: `relative` offsets in flow; `absolute`/`fixed` are
   out-of-flow, resolved against the nearest positioned ancestor (fixed → root),
   positioned by top/right/bottom/left insets, with explicit/percent/stretch/
   shrink-to-fit widths. Resolver inset parsing fixed to accept bare numbers
-  (`top: 0`). Unit-tested; fuzzer clean. Remaining: `sticky`, `z-index`/
-  stacking paint order (D.2b), and absolute children of flex containers.)*
+  (`top: 0`). Unit-tested; fuzzer clean. `z-index` paint order landed separately (D.2b).
+  Remaining: `sticky` and absolute children of flex containers.)*
 - [ ] D.3 Float text wrap-around (line boxes around floats).
 - [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
   `align-self`, `order`, reverse directions. *(Row-direction `flex-wrap` done —
   items break into lines that fit the container width, per-line flex-grow,
   lines stacked on the cross axis; reuses the single-line placer per line.
-  Covered by `tests/test_layout.cpp`. Remaining: flex-shrink/basis, align-self,
-  order, reverse, column wrap, align-content.)*
+  Covered by `tests/test_layout.cpp`. `flex-shrink`, `flex-basis`,
+  `align-self`, and `order` also landed. Remaining: reverse, column wrap,
+  align-content.)*
 - [ ] D.5 Tables (`table-cell` auto layout is its own mini-project).
 - [ ] D.6 Grid (last — biggest layout item).
 
 ### Phase E — Images & graphics (painting-plan Phases 3–4)
-- [ ] E.1 `<img>`: image box with intrinsic size, loader/cache keyed by URL,
-  vendored decoder (stb_image), `alt` fallback. (Lost commit `7684a84` is a
-  starting point if recoverable.)
+- [x] E.1 `<img>`: intrinsic sizing and libpng decoding, document-relative
+  src resolution, and a visible placeholder for broken images. *(Reimplemented
+  from scratch; the lost `7684a84` was intentionally not restored.)*
 - [ ] E.2 `background-image` with repeat/position/size basics.
 - [ ] E.3 `border-radius`, `box-shadow`/`text-shadow`, `opacity`, linear
   gradients, overflow clipping.

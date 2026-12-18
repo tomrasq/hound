@@ -17,7 +17,7 @@ namespace {
 struct Style {
   int scale = 2;
   gfx::Color color{0, 0, 0, 255};
-  int line_gap = 10;
+  int line_gap = 0;  // extra leading; 0 = use font metrics / normal rhythm
   bool underline = false;
   bool line_through = false;
   std::optional<gfx::Color> background;

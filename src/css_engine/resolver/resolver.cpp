@@ -68,26 +68,36 @@ StyleResolver::StyleResolver(const ResolverConfig& config) : config_(config) {
         const char* default_ua = R"CSS(
             html { display: block; }
             body { display: block; margin: 8px; }
-            div, header, footer, nav, main, section, article, aside, title, blockquote, form, fieldset, address, figure, figcaption, details, summary, dl, dt, dd, center, hgroup { display: block; }
-            p { display: block; margin: 1em 0; }
-            h1 { display: block; font-size: 2em; margin: 0.67em 0; }
-            h2 { display: block; font-size: 1.5em; margin: 0.83em 0; }
-            h3 { display: block; font-size: 1.17em; margin: 1em 0; }
-            h4 { display: block; font-size: 1em; margin: 1.33em 0; }
-            h5 { display: block; font-size: 0.83em; margin: 1.67em 0; }
-            h6 { display: block; font-size: 0.67em; margin: 2.33em 0; }
-            span, a, strong, em, b, i, u, small, code { display: inline; }
+            div, header, footer, nav, main, section, article, aside, title,
+            form, fieldset, address, figure, figcaption, details, summary,
+            dl, dt, dd, center, hgroup, menu { display: block; }
+            p, pre, blockquote, figure, ul, ol, menu, dir, dl { display: block; margin: 1em 0; }
+            blockquote { margin: 1em 40px; }
+            ul, ol, menu, dir { padding-left: 40px; }
+            dd { margin-left: 40px; }
+            h1 { display: block; font-size: 2em; margin: 0.67em 0; font-weight: bold; }
+            h2 { display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: bold; }
+            h3 { display: block; font-size: 1.17em; margin: 1em 0; font-weight: bold; }
+            h4 { display: block; font-size: 1em; margin: 1.33em 0; font-weight: bold; }
+            h5 { display: block; font-size: 0.83em; margin: 1.67em 0; font-weight: bold; }
+            h6 { display: block; font-size: 0.67em; margin: 2.33em 0; font-weight: bold; }
+            h1, h2, h3, h4, h5, h6 { line-height: normal; }
+            span, a, strong, em, b, i, u, small, code, cite, abbr, sub, sup, label, q, s, del, ins, mark { display: inline; }
+            b, strong { font-weight: bold; }
+            i, em, cite, var { font-style: italic; }
+            small { font-size: 80%; }
+            code, pre, kbd, samp, tt { font-family: monospace; }
+            pre { white-space: pre; }
             img { display: inline; }
-            br { display: inline; content: "\A"; white-space: pre; }
-            hr { display: block; border: 1px inset; margin: 8px auto; }
+            br { display: inline; }
+            hr { display: block; margin: 0.5em auto; border: 1px inset; }
             table { display: table; border-collapse: separate; }
             tr { display: table-row; }
             td, th { display: table-cell; padding: 1px; }
             th { font-weight: bold; text-align: center; }
             caption { display: table-caption; }
             input, button, select, textarea { display: inline-block; }
-            pre { display: block; white-space: pre; font-family: monospace; }
-            blockquote { display: block; margin: 1em 40px; }
+            li { display: block; }
             * { box-sizing: content-box; }
         )CSS";
         parser::Parser ua_parser(default_ua, "ua://builtin");
@@ -208,14 +218,21 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         styled->style.line_height = Length::px(styled->style.line_height.value * fs);
     } else if (styled->style.line_height.unit == LengthUnit::Rem) {
         styled->style.line_height = Length::px(styled->style.line_height.value * config_.root_font_size);
+    } else if (styled->style.line_height.unit == LengthUnit::Number && styled->style.line_height.value > 0) {
+        // Unitless line-height (e.g. 1.5) is a multiplier of the element's
+        // own font-size. Resolve it to px here so layout and paint agree.
+        float fs = resolve_length(styled->style.font_size, 0, config_.root_font_size);
+        styled->style.line_height = Length::px(styled->style.line_height.value * fs);
     }
     
-    // Resolve em/rem in the remaining length-bearing properties
+    // Resolve em/rem in the remaining length-bearing properties.
+    // Per CSS, em lengths (except font-size itself, resolved above) are relative
+    // to the element's own computed font-size.
     {
-        const float parent_fs = resolve_length(parent_style.font_size, 0, config_.root_font_size);
+        const float own_fs = resolve_length(styled->style.font_size, 0, config_.root_font_size);
         const float root_fs = config_.root_font_size;
         auto rl = [&](Length& l) {
-            if (l.unit == LengthUnit::Em) l = Length::px(l.value * parent_fs);
+            if (l.unit == LengthUnit::Em) l = Length::px(l.value * own_fs);
             else if (l.unit == LengthUnit::Rem) l = Length::px(l.value * root_fs);
         };
         auto& s = styled->style;
@@ -224,6 +241,7 @@ std::unique_ptr<StyledNode> StyleResolver::resolve_node(hound::dom::Node* dom_no
         for (auto& l : s.margin) rl(l);
         for (auto& l : s.padding) rl(l);
         for (auto& l : s.border_width) rl(l);
+        for (auto& l : s.inset) rl(l);
         rl(s.flex_basis); rl(s.row_gap); rl(s.column_gap);
     }
     
@@ -964,10 +982,14 @@ void StyleResolver::apply_property(ComputedStyle& style, const std::string& prop
     else if (prop == "line-height") {
         if (std::holds_alternative<Length>(value)) style.line_height = std::get<Length>(value);
         else if (std::holds_alternative<float>(value)) {
-            style.line_height = Length::em(std::get<float>(value));
+            style.line_height = Length::number(std::get<float>(value));
         } else if (std::holds_alternative<std::string>(value)) {
             std::string v = std::get<std::string>(value);
             if (v == "normal") style.line_height = Length::normal();
+            else {
+                float f;
+                if (float_value(v, f)) style.line_height = Length::number(f);
+            }
         }
     }
     // Text
@@ -1252,6 +1274,7 @@ float StyleResolver::resolve_length(const Length& len, float containing_width, f
         case LengthUnit::Auto: return 0;  // caller handles
         case LengthUnit::None: return 0;
         case LengthUnit::Normal: return font_size * 1.2f;
+        case LengthUnit::Number: return len.value * font_size;
         case LengthUnit::Ex: return len.value * font_size * 0.5f;  // approximate
         case LengthUnit::Ch: return len.value * font_size * 0.5f;  // approximate
         case LengthUnit::Vw: return len.value * config_.viewport_width / 100.0f;

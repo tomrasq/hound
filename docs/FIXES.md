@@ -17,6 +17,50 @@ Conventions:
 
 ---
 
+## Welcome-page vertical rhythm and block edge geometry
+
+- **commit:** 5104c2b
+- **symptom:** On `about:welcome`, wrapped lines sat too far apart, `<hr>` had
+  almost no breathing room, and `<h2>` overlapped the text above it. On
+  `tests/test_pages/box_model.html`, padded/bordered block children were
+  shifted left/up, and `margin: auto` never centered anything.
+- **root cause:**
+  1. The renderer added a hardcoded `line_gap = 10` on top of real font
+     metrics, and `flow_inline` used only the parent's line height, so a larger
+     inline span could not grow its line box. `em` lengths were resolved
+     against the *parent's* font-size, making heading margins too small; the UA
+     defaults for `p`/headings/lists/`hr` were incomplete, and `hr`/`li`
+     spacing was patched with hardcoded values in the layout layer.
+  2. Block-flow placed a child using its margin edge as if it were the
+     content-box origin, so padding/border moved the border box the wrong way.
+     A child's bottom margin was counted both in the parent's content height
+     and as the parent's collapsed margin; sibling gaps after a separated box
+     were counted twice. The CSS→layout DTO dropped explicit `auto` margins
+     by mapping them to "unspecified".
+- **where / fix:**
+  - `src/render/document_view.cpp` (`Style::line_gap`): 0 — font metrics and
+    UA line-height now provide the rhythm.
+  - `src/css_engine/resolver/resolver.cpp` (`StyleResolver` UA stylesheet,
+    `resolve_node`, `apply_property`, `resolve_length`): complete UA block/
+    inline/heading/list/`hr` defaults, `em` relative to the element's own
+    font-size, unitless `line-height` via `LengthUnit::Number`, `inset` em/rem.
+  - `src/layout/document_layout.cpp` (`layout_box`, `flow_inline`,
+    `css_style_from_resolver`, `build_boxes`): collapsed margins now move the
+    parent's own border box and become its margin edge (not content height);
+    children are placed at margin + padding + border; computed child bottom
+    margins drive sibling gaps; explicit `auto` margins survive the bridge;
+    `hr`/`li` rely on UA margins/padding instead of hardcoded offsets; a line
+    box grows to its tallest run.
+  - `tests/test_layout.cpp`: `test_vertical_rhythm`,
+    `test_inline_line_height`, `test_block_edge_geometry`,
+    `test_block_auto_margins`.
+- **test:** `ctest` 5/5 (including `test_layout_fuzz`); debug geometry for
+  `about:welcome` shows no overlap: heading/paragraph/hr gaps are 16–21px,
+  body's border bottom meets its last child's border bottom, and the document
+  height includes only the collapsed bottom margin.
+
+---
+
 ## Trackpad scroll stepped/"terminal rows" on X11 (and the broken follow-up)
 
 - **commit:** re-applied on `753115b` base (scroll-fix commit, see `git log`)

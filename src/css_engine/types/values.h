@@ -18,6 +18,7 @@ enum class LengthUnit {
     Auto,
     None,
     Normal,      // for line-height
+    Number,      // unitless multiplier (line-height, etc.)
     Ex,
     Ch,
     Vw,
@@ -46,6 +47,7 @@ struct Length {
     static Length auto_() { return {LengthUnit::Auto, 0}; }
     static Length none() { return {LengthUnit::None, 0}; }
     static Length normal() { return {LengthUnit::Normal, 0}; }
+    static Length number(float v) { return {LengthUnit::Number, v}; }
 
     bool is_absolute() const { return unit == LengthUnit::Px; }
     bool is_relative() const { return unit == LengthUnit::Em || unit == LengthUnit::Rem; }

@@ -632,6 +632,12 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
   const int content_w = override_w >= 0 ? override_w
                                         : resolve_content_width(box, containing_width);
 
+  // Collapsed margins are applied to this box's own margin edge after its
+  // children are laid out; keep mutable copies of the originating values.
+  int box_content_y = content_y;
+  int effective_mt = mt;
+  int effective_mb = mb;
+
   box.content_box = gfx::Rect{content_x, content_y, content_w, 0};
   box.padding_box = gfx::Rect{content_x - pl, content_y - pt, content_w + pl + pr, 0};
   box.border_box = gfx::Rect{content_x - pl - bl, content_y - pt - bt,
@@ -650,7 +656,11 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     int cursor_y = content_y;
     int prev_margin_bottom = 0;
     bool first = true;
+    bool inline_before_first = false;  // collapsible whitespace has no line runs
+    bool collapse_top = false;
+    int first_child_mt = 0;
     int last_block_child_mb = 0;
+    bool last_was_block = false;
     std::vector<FlowSegment> group;
 
     auto flush_group = [&]() {
@@ -658,12 +668,18 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       auto lbs = flow_inline(box, group, metrics);
       const int base = cursor_y - content_y;
       int group_h = 0;
+      bool has_inline = false;
+      for (auto& lb : lbs) {
+        if (!lb.runs.empty()) has_inline = true;
+        lb.y += base;
+        box.line_boxes.push_back(std::move(lb));
+      }
       if (!lbs.empty()) {
         group_h = lbs.back().y + lbs.back().height - base;
       }
-      for (auto& lb : lbs) {
-        lb.y += base;
-        box.line_boxes.push_back(std::move(lb));
+      if (has_inline) {
+        if (first) inline_before_first = true;
+        last_was_block = false;
       }
       cursor_y += group_h;
       group.clear();
@@ -730,9 +746,13 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       }
 
       const int child_mt = resolve_side(child->style.margin.top, content_w, 0);
-      const int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
       const int child_ml = resolve_side(child->style.margin.left, content_w, 0);
       const int child_mr = resolve_side(child->style.margin.right, content_w, 0);
+      const int child_pl = resolve_side(child->style.padding.left, content_w, 0);
+      const int child_pr = resolve_side(child->style.padding.right, content_w, 0);
+      const int child_bl = css::border_width(child->style, css::Side::Left, content_w);
+      const int child_br = css::border_width(child->style, css::Side::Right, content_w);
+      const int child_frame_w = child_pl + child_pr + child_bl + child_br;
 
       // Auto horizontal margins for centering (margin: auto)
       bool ml_auto = child->style.margin.left && child->style.margin.left->is_auto;
@@ -742,36 +762,51 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       // collapses with parent's top margin when parent has no padding-top,
       // border-top, or inline content before this child.
       int gap;
-      if (first && resolve_side(box.style.padding.top, content_w, 0) == 0 &&
-          css::border_width(box.style, css::Side::Top, content_w) == 0) {
-        int box_mt = resolve_side(box.style.margin.top, content_w, 0);
-        gap = std::max(child_mt, box_mt) - box_mt;
+      if (first) {
+        collapse_top = !inline_before_first && pt == 0 && bt == 0;
+        first_child_mt = child_mt;
+        // The child's border box starts after the larger of the two margins;
+        // the parent's own box is moved down below to match it.
+        gap = collapse_top ? std::max(child_mt, mt) - mt : child_mt;
       } else {
-        gap = first ? child_mt : std::max(prev_margin_bottom, child_mt);
+        gap = std::max(prev_margin_bottom, child_mt);
       }
 
-      layout_box(*child, content_w, content_x + child_ml, cursor_y + gap, metrics, -1);
+      // layout_box takes the *content* origin; shift by margin + padding +
+      // border so the child's border box starts where flow says it should.
+      layout_box(*child, content_w,
+                 content_x + child_ml + child_pl + child_bl,
+                 cursor_y + gap + resolve_side(child->style.padding.top, content_w, 0) +
+                     css::border_width(child->style, css::Side::Top, content_w),
+                 metrics, -1);
 
       // Auto horizontal margins: center the child within parent's content area
+      const int auto_space =
+          std::max(0, content_w - child_frame_w - child->content_box.w);
       if (ml_auto && mr_auto) {
-        int available_width = content_w - child->content_box.w;
-        child->content_box.x = content_x + available_width / 2;
+        child->content_box.x = content_x + child_pl + child_bl + auto_space / 2;
       } else if (ml_auto) {
-        child->content_box.x = content_x;
+        child->content_box.x = content_x + child_pl + child_bl + auto_space;
       } else if (mr_auto) {
-        child->content_box.x = content_x + content_w - child->content_box.w - child_mr;
+        child->content_box.x = content_x + child_ml + child_pl + child_bl;
       }
 
       // Recompute derived rects after potential repositioning
-      int child_pl = resolve_side(child->style.padding.left, content_w, 0);
-      int child_bl = css::border_width(child->style, css::Side::Left, content_w);
       child->padding_box.x = child->content_box.x - child_pl;
       child->border_box.x = child->padding_box.x - child_bl;
       child->margin_box.x = child->border_box.x - child_ml;
+      child->margin_box.w = child->border_box.w + child_ml + child_mr;
 
-      prev_margin_bottom = child_mb;
-      last_block_child_mb = child_mb;
-      cursor_y = child->content_box.y + child->content_box.h;
+      // A child's own padding/bottom border does not stop its bottom margin
+      // from collapsing with a sibling or with this parent's bottom margin.
+      // Use the child's *computed* margin edge: its own bottom margin may have
+      // collapsed with its last descendant.
+      const int child_eff_mb = child->margin_box.y + child->margin_box.h -
+                               (child->border_box.y + child->border_box.h);
+      prev_margin_bottom = child_eff_mb;
+      last_block_child_mb = child_eff_mb;
+      last_was_block = true;
+      cursor_y = child->border_box.y + child->border_box.h;
       // position: relative — a visual offset from the normal flow position.
       // cursor_y above already used the un-offset position, so later siblings
       // are unaffected (the box still occupies its original slot).
@@ -794,15 +829,20 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     flush_group();
     content_h = cursor_y - content_y;
 
-    // Last-child margin collapse: last block child's bottom margin collapses
-    // with parent's bottom margin when parent has no padding-bottom/border-bottom
-    if (!first) {
-      int box_mb = resolve_side(box.style.margin.bottom, content_w, 0);
-      int box_pb = resolve_side(box.style.padding.bottom, content_w, 0);
-      int box_bb = css::border_width(box.style, css::Side::Bottom, content_w);
-      if (box_pb == 0 && box_bb == 0) {
-        content_h += std::max(last_block_child_mb - box_mb, 0);
-      }
+    // Last-child margin collapse: the last in-flow block child's bottom margin
+    // becomes this parent's bottom margin, and the parent's border box ends at
+    // the child's border edge (no duplicated margin inside the content height).
+    if (last_was_block && pb == 0 && bb == 0) {
+      effective_mb = std::max(mb, last_block_child_mb);
+    }
+    // First-child collapse moves the parent's border box down to the child's
+    // border edge; shorten the content by the same amount so the bottom edge
+    // stays put. The margin box keeps its original top edge.
+    if (collapse_top && first_child_mt > mt) {
+      const int delta = first_child_mt - mt;
+      box_content_y += delta;
+      content_h -= delta;
+      effective_mt = first_child_mt;
     }
   }
   if (!box.style.height.is_auto) {
@@ -812,10 +852,15 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     // percent height against an auto containing block stays natural (deferred).
   }
 
-  box.content_box.h = content_h;
-  box.padding_box.h = content_h + pt + pb;
-  box.border_box.h = content_h + pt + pb + bt + bb;
-  box.margin_box.h = mt + content_h + pt + pb + bt + bb + mb;
+  box.content_box = gfx::Rect{content_x, box_content_y, content_w, content_h};
+  box.padding_box = gfx::Rect{content_x - pl, box_content_y - pt,
+                              content_w + pl + pr, content_h + pt + pb};
+  box.border_box = gfx::Rect{content_x - pl - bl, box_content_y - pt - bt,
+                             content_w + pl + pr + bl + br,
+                             content_h + pt + pb + bt + bb};
+  box.margin_box = gfx::Rect{box.border_box.x - ml, box.border_box.y - effective_mt,
+                             box.border_box.w + ml + mr,
+                             box.border_box.h + effective_mt + effective_mb};
 }
 
 // Lay out an absolutely/fixed positioned box out of flow, relative to its
@@ -1076,7 +1121,13 @@ static css::ComputedStyle css_style_from_resolver(
   };
   
   for (int i = 0; i < 4; ++i) {
-    set_edge(out.margin, sides[i], opt_len(s.margin[i]));
+    // Keep an explicit `auto` margin distinguishable from "unspecified":
+    // the layout layer uses it for horizontal centering.
+    if (s.margin[i].unit == css::LengthUnit::Auto) {
+      set_edge(out.margin, sides[i], gfx::Length{0.0, false, true, false});
+    } else {
+      set_edge(out.margin, sides[i], opt_len(s.margin[i]));
+    }
     set_edge(out.padding, sides[i], opt_len(s.padding[i]));
     // Border width: 0 means "unspecified" (keeps the hr hack and the
     // uniform-shorthand fallback in css::border_width working).
@@ -1221,17 +1272,22 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
       }
     }
     if (node.name == "hr") {
-      // UA-style default spacing/rule. Author borders take precedence.
-      box->style.margin.top = gfx::Length{8.0, false, false};
-      box->style.margin.bottom = gfx::Length{8.0, false, false};
+      // Minimal fallback only when UA/author rules produced no border.
+      // Spacing comes from UA stylesheet (margin: 0.5em auto) so it follows
+      // normal margin collapsing and vertical rhythm.
       if (!computed.border_widths.top && !computed.border_width) {
         box->style.border_widths.top = gfx::Length{1.0, false, false};
       }
+      if (!computed.border_widths.bottom && !computed.border_width) {
+        box->style.border_widths.bottom = gfx::Length{1.0, false, false};
+      }
       if (!computed.border_colors.top && !computed.border_color) {
-        box->style.border_colors.top = gfx::rgb(185, 190, 198);
+        box->style.border_colors.top = gfx::rgb(128, 128, 128);
+        box->style.border_colors.bottom = gfx::rgb(192, 192, 192);
       }
       if (!computed.border_styles.top) {
         box->style.border_styles.top = css::BorderStyle::Solid;
+        box->style.border_styles.bottom = css::BorderStyle::Solid;
       }
     }
     if (node.name == "li") {
@@ -1243,7 +1299,8 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
               ? css::ListStyleType::Decimal
               : css::ListStyleType::Disc);
       if (type != css::ListStyleType::None) {
-        box->style.margin.left = gfx::Length{40.0, false, false};
+        // Indent comes from UA ul/ol padding-left (40px). Do not add extra
+        // li margin here or lists become double-indented.
         int ordinal = 1;
         if (state.current_box) {
           for (const auto& sibling : state.current_box->children) {
@@ -1394,22 +1451,28 @@ std::vector<LineBox> flow_inline(const Box& block,
     if (metrics.width) return metrics.width(b, t);
     return static_cast<int>(t.size()) * 8;  // fallback estimate
   };
-  const int line_h = metrics.line_height ? metrics.line_height(block) : 20;
+  auto run_line_h = [&](const Box& b) -> int {
+    if (metrics.line_height) return metrics.line_height(b);
+    return 20;
+  };
+  const int block_line_h = run_line_h(block);
 
   const auto toks = tokenize_inline(segments);
 
   LineBox cur;
   int cur_x = 0;
   int pending_space = 0;  // width of a space passed but not yet committed
+  int cur_line_h = block_line_h;
 
   auto flush_line = [&]() {
     if (!cur.runs.empty()) {
-      cur.height = line_h;
+      cur.height = cur_line_h;
       lines.push_back(cur);
     }
     cur = LineBox{};
     cur_x = 0;
     pending_space = 0;
+    cur_line_h = block_line_h;
   };
 
   for (const auto& t : toks) {
@@ -1423,6 +1486,7 @@ std::vector<LineBox> flow_inline(const Box& block,
     }
     // Word token.
     const int w = word_width(*t.box, t.text);
+    const int rh = run_line_h(*t.box);
     if (cur.runs.empty()) {
       pending_space = 0;  // hang leading space on a fresh line
     } else if (cur_x + pending_space + w > content_w) {
@@ -1438,6 +1502,7 @@ std::vector<LineBox> flow_inline(const Box& block,
     run.width = w;
     cur.runs.push_back(run);
     cur_x += w;
+    if (rh > cur_line_h) cur_line_h = rh;
   }
   flush_line();
 
