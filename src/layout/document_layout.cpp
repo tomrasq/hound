@@ -392,15 +392,18 @@ void position_flex_items(const Box& box,
 
 // Forward declarations: layout_box and layout_flex call each other.
 void layout_box(Box& box, int containing_width, int content_x, int content_y,
-                const InlineMetrics& metrics, int override_w);
+                const InlineMetrics& metrics, int override_w,
+                int viewport_width, int viewport_height);
 // Positions an absolutely/fixed-positioned child out of flow, relative to its
 // containing block (defined after layout_box).
-void layout_absolute_child(Box& child, const InlineMetrics& metrics);
+void layout_absolute_child(Box& child, const InlineMetrics& metrics,
+                           int viewport_width, int viewport_height);
 
 // Lay out a flex container's block-level children along the main axis and
 // return the container's content height. Phase 3 subset: no wrap, no reverse.
 int layout_flex(Box& box, int content_w, int content_x, int content_y,
-                const InlineMetrics& metrics) {
+                const InlineMetrics& metrics, int viewport_width,
+                int viewport_height) {
   std::vector<Box*> items;
   for (auto& child : box.children) {
     if (child->display == BoxDisplay::Block || child->display == BoxDisplay::Flex) {
@@ -466,7 +469,8 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
       // Lay items out at their main width; cross size = resulting height.
       int max_cross = 0;
       for (int i = 0; i < n; ++i) {
-        layout_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i]);
+        layout_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i],
+                   viewport_width, viewport_height);
         cross_sz[i] = items[i]->border_box.h;
         max_cross = std::max(max_cross, cross_sz[i]);
       }
@@ -539,7 +543,8 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
       // Lay out this line's items at the line's cross offset.
       int line_max_cross = 0;
       for (int idx : line) {
-        layout_box(*items[idx], main_sz[idx], content_x, line_cross, metrics, main_sz[idx]);
+        layout_box(*items[idx], main_sz[idx], content_x, line_cross, metrics, main_sz[idx],
+                   viewport_width, viewport_height);
         cross_sz[idx] = items[idx]->border_box.h;
         line_max_cross = std::max(line_max_cross, cross_sz[idx]);
       }
@@ -573,7 +578,8 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
                            ? resolve_content_width(*items[i], content_w)
                            : content_w;
     cross_sz[i] = item_w;
-    layout_box(*items[i], item_w, content_x, content_y, metrics, item_w);
+    layout_box(*items[i], item_w, content_x, content_y, metrics, item_w,
+               viewport_width, viewport_height);
     main_sz[i] = items[i]->border_box.h;
     max_cross_w = std::max(max_cross_w, items[i]->margin_box.w);
   }
@@ -612,7 +618,8 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
 }
 
 void layout_box(Box& box, int containing_width, int content_x, int content_y,
-                const InlineMetrics& metrics, int override_w) {
+                const InlineMetrics& metrics, int override_w,
+                int viewport_width, int viewport_height) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
 
@@ -648,7 +655,8 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
   box.line_boxes.clear();
   int content_h = 0;
   if (box.display == BoxDisplay::Flex) {
-    content_h = layout_flex(box, content_w, content_x, content_y, metrics);
+    content_h = layout_flex(box, content_w, content_x, content_y, metrics,
+                            viewport_width, viewport_height);
   } else {
     // Walk children in order. Consecutive inline-level children accumulate into
     // a group that is flowed into line boxes; block-level children are sized
@@ -694,7 +702,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       if (child->style.position == css::Position::Absolute ||
           child->style.position == css::Position::Fixed) {
         flush_group();
-        layout_absolute_child(*child, metrics);
+        layout_absolute_child(*child, metrics, viewport_width, viewport_height);
         continue;
       }
       if (child->display == BoxDisplay::Inline) {
@@ -713,9 +721,9 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
         int child_ml = resolve_side(child->style.margin.left, content_w, 0);
         int child_mr = resolve_side(child->style.margin.right, content_w, 0);
-        layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1);
+        layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1,
+                   viewport_width, viewport_height);
         if (child->style.float_ == css::Float::Left) {
-          // Position at left edge of content area
           child->content_box.x = content_x + child_ml;
           child->content_box.y = cursor_y + child_mt;
         } else {
@@ -778,7 +786,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
                  content_x + child_ml + child_pl + child_bl,
                  cursor_y + gap + resolve_side(child->style.padding.top, content_w, 0) +
                      css::border_width(child->style, css::Side::Top, content_w),
-                 metrics, -1);
+                 metrics, -1, viewport_width, viewport_height);
 
       // Auto horizontal margins: center the child within parent's content area
       const int auto_space =
@@ -872,15 +880,20 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
 // than a scrolling viewport; shrink-to-fit uses natural content width; an
 // all-`auto` inset pair falls back to the containing-block edge (not the exact
 // static position). z-index paint ordering is a separate step (D.2b).
-void layout_absolute_child(Box& child, const InlineMetrics& metrics) {
+void layout_absolute_child(Box& child, const InlineMetrics& metrics,
+                           int viewport_width, int viewport_height) {
   const Box* cb = nullptr;
-  if (child.style.position == css::Position::Fixed) {
-    // fixed: the document root stands in for the viewport.
-    const Box* r = &child;
-    while (r->parent) r = r->parent;
-    cb = r;
+  // `position: fixed` positions against the viewport (the window), not the
+  // document root. `layout_boxes` passes the real viewport dimensions which
+  // are wider than the document content width (which excludes padding).
+  int cb_x = 0, cb_y = 0;
+  int cb_w = 0, cb_h = 0;
+  if (child.style.position == css::Position::Fixed && viewport_width > 0) {
+    cb_w = viewport_width;
+    cb_h = viewport_height;
   } else {
     // absolute: nearest positioned ancestor, else the root.
+    cb = nullptr;
     for (const Box* p = child.parent; p; p = p->parent) {
       if (p->style.position != css::Position::Static) {
         cb = p;
@@ -892,11 +905,11 @@ void layout_absolute_child(Box& child, const InlineMetrics& metrics) {
       while (r->parent) r = r->parent;
       cb = r;
     }
+    cb_x = cb->padding_box.x;
+    cb_y = cb->padding_box.y;
+    cb_w = cb->padding_box.w;
+    cb_h = cb->padding_box.h;
   }
-  const int cb_x = cb->padding_box.x;
-  const int cb_y = cb->padding_box.y;
-  const int cb_w = cb->padding_box.w;
-  const int cb_h = cb->padding_box.h;
 
   // Padding + border of the child (border-box <-> content-box math).
   const int pl = resolve_side(child.style.padding.left, cb_w, 0);
@@ -931,7 +944,7 @@ void layout_absolute_child(Box& child, const InlineMetrics& metrics) {
   if (w_content < 0) w_content = 0;
 
   // Lay out at the origin first so the height is known (bottom inset needs it).
-  layout_box(child, cb_w, 0, 0, metrics, w_content);
+  layout_box(child, cb_w, 0, 0, metrics, w_content, viewport_width, viewport_height);
   const int h_border = child.border_box.h;
 
   // Target border-box position from the insets.
@@ -1573,10 +1586,11 @@ std::vector<LineBox> flow_inline(const Box& block,
   return lines;
 }
 
-void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics) {
+void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics,
+                  int viewport_width, int viewport_height) {
   prepare_flex(root);
   compute_widths(root, containing_width);
-  layout_box(root, containing_width, 0, 0, metrics, -1);
+  layout_box(root, containing_width, 0, 0, metrics, -1, viewport_width, viewport_height);
 }
 
 } // namespace hound::layout

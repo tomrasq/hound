@@ -108,7 +108,9 @@ std::shared_ptr<const hound::text::Font> g_ui_font;
 
 // Sizes the document's box tree, measuring inline text with the same font
 // pipeline used for painting so box geometry and paint stay consistent.
-void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
+void size_document(hound::layout::DocumentLayout& doc, int viewport_width,
+                   int viewport_height) {
+  const int containing_width = viewport_width - 2 * hound::render::kContentPadding;
   hound::layout::InlineMetrics metrics;
   metrics.width = [](const hound::layout::Box& box, std::string_view text) -> int {
     return hound::render::measure_inline_width(g_fonts, box, text);
@@ -119,7 +121,8 @@ void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
   metrics.ascent = [](const hound::layout::Box& box) -> int {
     return hound::render::measure_inline_ascent(g_fonts, box);
   };
-  hound::layout::layout_boxes(doc.root, containing_width, metrics);
+  hound::layout::layout_boxes(doc.root, containing_width, metrics,
+                              viewport_width, viewport_height);
 }
 
 std::string welcome_html() {
@@ -396,7 +399,7 @@ AppState navigate(AppState state, std::string target, bool push_history = true) 
   auto external_css = load_external_css(dom, loaded.source_name);
   state.document = hound::layout::build(dom, external_css, state.window_width,
                                         state.window_height, loaded.source_name);
-  size_document(state.document, state.window_width - 2 * hound::render::kContentPadding);
+  size_document(state.document, state.window_width, state.window_height);
   state.has_document = true;
   state.current_url = loaded.source_name;
   state.url_bar = ui::set_text(std::move(state.url_bar), state.current_url);
@@ -489,7 +492,7 @@ AppState apply_event(AppState state, const platform::Event& event, platform::Sdl
           state.window_width = e.width;
           state.window_height = e.height;
           if (state.has_document) {
-            size_document(state.document, e.width - 2 * hound::render::kContentPadding);
+            size_document(state.document, e.width, e.height);
           }
           return state;
         } else if constexpr (std::is_same_v<T, platform::MouseButtonDown>) {

@@ -240,21 +240,24 @@ static void test_position_z_index() {
 // out-of-flow itself.
 static void test_position_fixed() {
     std::cout << "test_position_fixed" << std::endl;
-    auto dl = layout_html(
+    auto doc = html::parse(
         "<html><body>"
         "<div style=\"position:fixed; top:10px; right:10px; width:100px; height:50px;\">fixed box</div>"
-        "</body></html>",
-        800);
+        "</body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics(), 800, 600);
     const layout::Box* body = find_box(dl.root, "body");
     const layout::Box* fixed = body ? find_child(*body, "div") : nullptr;
     CHECK(body && fixed);
     if (!body || !fixed) return;
 
-    // Fixed box is positioned against the viewport width (containing_width):
-    // right:10px, width:100px → content right edge at 800-10=790, left edge
-    // at 790-100=690.
+    // Fixed box is positioned against the viewport width (800px):
+    // right:10px, width:100px → border right edge at 800-10=790, border left
+    // edge at 790-100=690.
+    CHECK(fixed->border_box.x == 690);
+    CHECK(fixed->border_box.y == 10);  // top:10px
     CHECK(fixed->content_box.x == 690);
-    CHECK(fixed->content_box.y == 10);  // top:10px
+    CHECK(fixed->content_box.y == 10);
     CHECK(fixed->content_box.w == 100);
     CHECK(fixed->content_box.h == 50);
 

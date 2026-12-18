@@ -94,7 +94,10 @@ struct Box {
 // flows each block box's inline content into line boxes (measured via `metrics`),
 // stacks block children, and computes all geometry. Provided by the caller
 // (render layer) so layout stays font-agnostic.
-void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics);
+// `viewport_width`/`viewport_height` are the real window dimensions, used for
+// `position: fixed` containing blocks. When negative (default), tests work as before.
+void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics,
+                  int viewport_width = -1, int viewport_height = -1);
 
 struct DocumentLayout {
   std::string title;
