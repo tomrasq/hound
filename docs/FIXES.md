@@ -19,7 +19,7 @@ Conventions:
 
 ## Welcome-page vertical rhythm and block edge geometry
 
-- **commit:** 5104c2b
+- **commit:** d37786e
 - **symptom:** On `about:welcome`, wrapped lines sat too far apart, `<hr>` had
   almost no breathing room, and `<h2>` overlapped the text above it. On
   `tests/test_pages/box_model.html`, padded/bordered block children were
