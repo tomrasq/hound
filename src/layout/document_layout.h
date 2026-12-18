@@ -102,6 +102,7 @@ struct DocumentLayout {
 DocumentLayout build(const dom::Node& document,
                      const std::vector<std::string>& extra_css = {},
                      int viewport_width = 1280,
-                     int viewport_height = 800);
+                     int viewport_height = 800,
+                     std::string base_url = {});
 
 } // namespace hound::layout

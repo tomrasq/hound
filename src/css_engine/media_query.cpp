@@ -58,13 +58,13 @@ std::optional<Length> parse_length_px(std::string_view v) {
 MediaQueryList parse_media_query_list(std::string_view prelude) {
     MediaQueryList list;
     // Comma separates queries (OR).
-    for (std::string_view q : detail::split_top_str(prelude, ",")) {
-        q = detail::trim(q);
+    for (std::string_view qv : detail::split_top_str(prelude, ",")) {
+        std::string q = detail::trim(qv);
         if (q.empty()) continue;
         MediaQuery mq;
 
         // Tokenize on whitespace (parens are already balanced inside features).
-        std::vector<std::string_view> tokens;
+        std::vector<std::string> tokens;
         std::size_t cur = 0;
         int depth = 0;
         for (std::size_t i = 0; i < q.size(); ++i) {
@@ -95,9 +95,9 @@ MediaQueryList parse_media_query_list(std::string_view prelude) {
             feat_tokens.push_back(tokens[ti]);
         }
         for (std::string_view ft : feat_tokens) {
-            std::string_view f = detail::trim(ft);
+            std::string f = detail::trim(ft);
             if (f.size() >= 2 && f.front() == '(' && f.back() == ')') {
-                std::string_view inner = f.substr(1, f.size() - 2);
+                std::string inner = f.substr(1, f.size() - 2);
                 std::size_t colon = inner.find(':');
                 if (colon != std::string_view::npos) {
                     MediaFeature mf;

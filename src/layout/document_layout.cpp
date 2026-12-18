@@ -119,6 +119,30 @@ static int inset_px(const gfx::Length& l, int reference) {
   return static_cast<int>(l.value);
 }
 
+// Resolve a resource URL (e.g.  src) against a base file:// URL.
+// Relative paths are resolved against the base URL's directory.
+static std::string resolve_resource_url(std::string_view base_url,
+                                         std::string_view resource) {
+  // Already absolute.
+  if (!resource.empty() && resource[0] == '/')
+    return std::string(resource);
+  // file:// scheme — strip it and treat the rest as a path.
+  if (resource.rfind("file://", 0) == 0)
+    return std::string(resource.substr(7));
+  // Relative to the base URL's directory.
+  std::string base(base_url);
+  // Strip file:// scheme if present.
+  if (base.rfind("file://", 0) == 0)
+    base = base.substr(7);
+  // Keep only the directory part.
+  std::size_t slash = base.find_last_of('/');
+  if (slash != std::string::npos)
+    base = base.substr(0, slash + 1);
+  else
+    base = "./";
+  return base + std::string(resource);
+}
+
 // Resolved content-box width for a block box against its containing width.
 static int resolve_content_width(const Box& box, int containing_width) {
   const int ml = resolve_side(box.style.margin.left, containing_width, 0);
@@ -888,6 +912,8 @@ struct BuildState {
   css::ComputedStyle style;  // current style context (inherited/applied)
   std::string href;          // enclosing link href, stamped onto text boxes
   Box* current_box = nullptr;
+  std::string base_url;      // base URL of the document, for resolving relative
+                             // resource URLs (e.g.  src)
 };
 
 // --- Bridge: css_engine resolver output -> legacy layout style DTO ----------
@@ -1130,7 +1156,8 @@ void collect_resolved_styles(
 // are left empty; layout_box() fills them in pass 2.
 void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& state,
                  const std::unordered_map<const dom::Node*,
-                                          const hound::css::resolver::ComputedStyle*>& style_map) {
+                                          const hound::css::resolver::ComputedStyle*>& style_map,
+                 const std::string& base_url) {
   if (node.type == dom::NodeType::Text) {
     // Text becomes an anonymous inline box carrying the current style + href.
     auto tb = std::make_shared<Box>();
@@ -1234,9 +1261,11 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
     }
     if (node.name == "img") {
       // Replaced element: load the image from `src` and use its intrinsic
-      // dimensions as the box size.
+      // dimensions as the box size. Resolve relative URLs against the document
+      // base URL.
       if (const auto* src = dom::find_attr(node, "src")) {
-        if (auto loaded = gfx::load_image(std::string(*src))) {
+        std::string resolved_src = resolve_resource_url(state.base_url, *src);
+        if (auto loaded = gfx::load_image(resolved_src)) {
           box->image = std::make_shared<gfx::Image>(std::move(*loaded));
           box->style.width =
               gfx::Length{static_cast<double>(box->image->width), false, false};
@@ -1256,7 +1285,7 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
   local.current_box = state.current_box;
 
   for (const auto& child : node.children) {
-    build_boxes(*child, layout, local, style_map);
+    build_boxes(*child, layout, local, style_map, base_url);
   }
   state.current_box = saved_box;
 }
@@ -1266,7 +1295,8 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
 DocumentLayout build(const dom::Node& document,
                      const std::vector<std::string>& extra_css,
                      int viewport_width,
-                     int viewport_height) {
+                     int viewport_height,
+                     std::string base_url) {
   DocumentLayout layout;
   collect_title(document, layout.title, false);
   layout.title = collapse_whitespace(layout.title);
@@ -1299,7 +1329,8 @@ DocumentLayout build(const dom::Node& document,
 
   BuildState state;
   state.current_box = &layout.root;
-  build_boxes(document, layout, state, style_map);
+  state.base_url = base_url;
+  build_boxes(document, layout, state, style_map, base_url);
 
   return layout;
 }
