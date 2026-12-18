@@ -378,6 +378,17 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
   // Replaced element image (e.g. ): draw it stretching to fill the content box.
   if (box.image && box.image->loaded) {
     ctx.platform().draw_image(*box.image, ctx.screen(box.content_box));
+  } else if (box.tag == "img") {
+    // Broken image placeholder: grey square with alt text.
+    const auto area = ctx.screen(box.content_box);
+    ctx.platform().fill_rect(area, gfx::rgb(220, 220, 220));
+    ctx.platform().fill_rect(
+        gfx::Rect{area.x + 1, area.y + 1, area.w - 2, area.h - 2}, gfx::rgb(240, 240, 240));
+    auto draw_rect = [&](const gfx::Rect& r, gfx::Color c) {
+      ctx.platform().fill_rect(r, c);
+    };
+    hound::text::draw_text(draw_rect, "missing image", area.x + 4, area.y + area.h / 2, 1,
+                           gfx::rgb(100, 100, 100));
   }
   // Inline boxes are rendered through their parent block's line-box runs.
   if (box.display == layout::BoxDisplay::Inline) return;

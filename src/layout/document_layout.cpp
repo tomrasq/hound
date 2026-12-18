@@ -327,6 +327,7 @@ void position_flex_items(const Box& box,
 
   int cursor = is_row ? content_x : content_y;  // main-axis origin
   int step = main_gap;
+
   switch (box.style.justify_content) {
     case css::JustifyContent::Center:
       cursor += (container_main - item_total - gaps_total) / 2;
@@ -349,7 +350,10 @@ void position_flex_items(const Box& box,
   }
 
   for (int i = 0; i < n; ++i) {
-    const int main_pos = cursor;
+    // Apply margin-left like block children do.
+    const int child_ml = is_row ? resolve_side(items[i]->style.margin.left, content_x, 0)
+                                : resolve_side(items[i]->style.margin.top, content_x, 0);
+    const int main_pos = cursor + child_ml;
     int cross_pos = is_row ? content_y : content_x;
     // align-self overrides the container's align-items for this item.
     const css::AlignItems item_align = [&]() {
@@ -380,7 +384,9 @@ void position_flex_items(const Box& box,
     const int dx = is_row ? (main_pos - it->content_box.x) : (cross_pos - it->content_box.x);
     const int dy = is_row ? (cross_pos - it->content_box.y) : (main_pos - it->content_box.y);
     offset_subtree(*it, dx, dy);
-    cursor += main_sz[i] + step;
+    const int child_mr = is_row ? resolve_side(items[i]->style.margin.right, content_x, 0)
+                                : resolve_side(items[i]->style.margin.bottom, content_x, 0);
+    cursor += main_sz[i] + child_mr + step;
   }
 }
 
