@@ -338,6 +338,46 @@ static void test_block_auto_margins() {
           body->content_box.x + (body->content_box.w - d->content_box.w) / 2);
 }
 
+// Absolutely/fixed positioned blocks must still flow their inline text into
+// line boxes: text runs inherit text style but not non-inherited layout
+// properties such as position/float, so they stay in the positioned box's
+// inline flow instead of being treated as out-of-flow themselves.
+static void test_positioned_block_flows_inline_text() {
+    std::cout << "test_positioned_block_flows_inline_text" << std::endl;
+    auto doc = html::parse(R"HTML(
+        <html><body>
+          <div style="position:absolute; top:40px; left:300px; width:120px;">
+            hello world test
+          </div>
+        </body></html>)HTML");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+
+    const layout::Box* body = find_box(dl.root, "body");
+    const layout::Box* div = body ? find_child(*body, "div") : nullptr;
+    CHECK(body && div);
+    if (!body || !div) return;
+
+    // The positioned block keeps its insets.
+    CHECK(div->border_box.x == 300);
+    CHECK(div->border_box.y == 40);
+    // Its inline text is flowed into line boxes (not dropped as out-of-flow).
+    CHECK(div->line_boxes.size() >= 1);
+    bool saw_text = false;
+    for (const auto& lb : div->line_boxes) {
+        for (const auto& run : lb.runs) {
+            if (!run.text.empty()) saw_text = true;
+        }
+    }
+    CHECK(saw_text);
+    // The text run sits at the block's content origin, not double-offset by
+    // the insets.
+    if (!div->line_boxes.empty() && !div->line_boxes[0].runs.empty()) {
+        CHECK(div->line_boxes[0].runs[0].x == 0);
+        CHECK(div->line_boxes[0].runs[0].y == 0);
+    }
+}
+
 // Text nodes must not inherit their parent's border/background box.
 static void test_inline_text_no_border() {
     std::cout << "test_inline_text_no_border" << std::endl;
@@ -428,6 +468,7 @@ int main() {
     test_inline_line_height();
     test_block_edge_geometry();
     test_block_auto_margins();
+    test_positioned_block_flows_inline_text();
     test_inline_text_no_border();
     test_inline_span_border_kept();
     test_image_load();

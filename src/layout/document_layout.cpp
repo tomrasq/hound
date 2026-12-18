@@ -1226,6 +1226,13 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
     tb->text = node.text;
     tb->href = state.href;
     tb->style = state.style;
+    // Text runs are anonymous inline boxes. `position` and `float` are NOT
+    // inherited CSS properties, but copying the parent style would make the
+    // text child of an absolutely/fixed positioned block leave normal inline
+    // flow (dropped from line boxes, misplaced). Reset them so text stays in
+    // the parent's inline flow.
+    tb->style.position = css::Position::Static;
+    tb->style.float_ = css::Float::None;
     const bool parent_is_inline =
         state.current_box && state.current_box->display == BoxDisplay::Inline;
     if (!parent_is_inline) {
