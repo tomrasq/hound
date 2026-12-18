@@ -136,5 +136,17 @@
     <div class="z-auto">z-index: auto/0 (paints in tree order)</div>
     <div class="z-pos1">z-index: 1 (paints last, on top)</div>
   </div>
+
+  <h2>Overflow</h2>
+  <p>Content clipped to the padding box when overflow is not visible.</p>
+  <div style="width:200px; height:80px; border:2px solid #333; background-color:#e8f4fd; overflow:hidden;">
+    <div style="height:150px;">This content is 150px tall but the box is only 80px — overflow:hidden clips it.</div>
+  </div>
+  <div style="width:200px; height:80px; margin-top:10px; border:2px solid #333; background-color:#f8e8e8; overflow:clip;">
+    <div style="height:150px;">overflow:clip — also clips, no scrollbars.</div>
+  </div>
+  <div style="width:200px; height:80px; margin-top:10px; border:2px solid #333; background-color:#d7ffd7; overflow:scroll;">
+    <div style="height:150px;">overflow:scroll — clips (scrollbar UI deferred).</div>
+  </div>
 </body>
 </html>

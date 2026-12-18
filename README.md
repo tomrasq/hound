@@ -46,8 +46,9 @@ src/
   browser/    # app shell, navigation, tabs/session state
   html/       # HTML tokenizer + tree builder
   dom/        # DOM node model
-  css/        # CSS tokenizer, parser, selectors, cascade
-  style/      # style resolution / computed values
+  css/        # Legacy CSS DTO + border helpers (transitional; wiring retired)
+  css_engine/ # CSS source of truth: tokenizer, parser, resolver, cascade
+  style/      # style resolution / computed values (in css_engine/)
   layout/     # box tree, layout/reflow
   render/     # display list, painting, compositing
   js/         # JS engine adapter (QuickJS backend)

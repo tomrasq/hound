@@ -17,6 +17,21 @@ Conventions:
 
 ---
 
+## Overflow clipping (hidden/clip/scroll/auto)
+
+- **commit:** 3922a60
+- **symptom:** Content painted outside its container when `overflow: hidden`/`clip`/`scroll`/`auto` was set — no clipping at all, overflow was ignored.
+- **root cause:** The `Overflow` enum existed in `css_engine/types/values.h` and was parsed by the resolver, but it was never bridged to the layout DTO (`css::ComputedStyle`) and never consulted at paint time. `paint_tree` painted text runs and children unconditionally, with no clip to the padding box.
+- **where / fix:**
+  - `src/css/simple_css.h` (`ComputedStyle`): added `overflow_x`/`overflow_y` fields (default `Overflow::Visible`).
+  - `src/layout/document_layout.cpp` (`css_style_from_resolver`): bridge `overflow_x`/`overflow_y` from resolver enum to DTO.
+  - `src/layout/document_layout.cpp` (`paint_tree`): when `overflow_x` or `overflow_y` is not `Visible`, push a clip rect to the box's `padding_box` before painting text runs and children, then pop after. Background/border paint is NOT clipped (matches CSS spec: overflow clips at the padding edge).
+  - `tests/test_layout.cpp`: `test_overflow_clip` verifies all four overflow values bridge correctly.
+  - `tests/test_pages/box_model.html`: manual overflow test fixtures.
+- **test:** `ctest` 5/5.
+
+---
+
 ## Inline baseline alignment and block text decoration leak
 
 - **commit:** 8b6fe92

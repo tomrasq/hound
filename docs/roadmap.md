@@ -126,10 +126,10 @@ tokenize correctly; `ident(` becomes a Function token; reachable comments and
 - [ ] CSS Grid layout
 - [ ] `@media` evaluation (legacy engine skips them; `css_engine` parses them — wiring is A.2/C.2)
 - [ ] Tables (`<table>`, `<tr>`, `<td>`, etc.)
-- [x] `position: relative` / `absolute` / `fixed` (geometry: out-of-flow, containing-block resolution, inset positioning; unit-tested). `fixed` is root-relative (no scroll viewport yet); shrink-to-fit uses natural content width.
+- [x] `position: relative` / `absolute` / `fixed` (geometry: out-of-flow, containing-block resolution against viewport for `fixed`, inset positioning; unit-tested). `fixed` is viewport-relative and offsets by the top bar height when painted. `sticky` not yet implemented.
 - [ ] `position: sticky`
 - [ ] `z-index` / stacking contexts (paint order — D.2b; positioned boxes currently paint in tree order)
-- [ ] `overflow` (scroll/clip)
+- [~] `overflow` (clip hidden/clip/scroll/alpha paint clip done; scrollbars deferred)
 - [x] `box-sizing: border-box` (content + percent widths; layout unit-tested)
 - [ ] `width: auto` shrink-to-fit for non-block elements
 - [ ] `height: auto` for blocks with only inline content (currently works via line boxes)

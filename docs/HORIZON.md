@@ -10,8 +10,8 @@ work lands, and link new plans back here.
 defines module-boundary targets; [roadmap.md](roadmap.md) the feature backlog;
 [painting-plan.md](painting-plan.md) the paint-layer plan.
 
-**Last reviewed:** 2026-12-18 (after text-flow/vertical-rhythm and block-edge
-fixes, on top of tag `v0.1-proto`).
+**Last reviewed:** 2026-12-18 (after overflow clipping, fixed-position viewport
+containment, and top-bar offset fixes, on top of tag `v0.1-proto`).
 
 ---
 
@@ -36,9 +36,9 @@ Rough estimate: **~20% of "renders static content pages correctly," ~5% of
 | Networking | libcurl fetch, redirects, `about:`/`file:`/`http(s)`, external stylesheet fetch | `net/`, `url/` |
 | HTML | Tokenizer → DOM: void/rawtext elements, entities, UTF-8, comments | `html/` |
 | DOM | Node tree, parent pointers, attributes — standalone lib (`hound_dom`) | `dom/` |
-| CSS (legacy, wired into browser) | Selectors, specificity + rightmost-keyword index, cascade, ~40 properties, flex props, floats | `css/simple_css.cpp` |
+| CSS (legacy, transitional DTO only) | Selectors, specificity + rightmost-keyword index, cascade, ~40 properties, flex props, floats | `css/simple_css.cpp` |
 | CSS (new, wired, source of truth) | Spec-ordered tokenizer/parser, style resolver (cascade, inheritance, shorthands, UA defaults, `@media`), rightmost-key selector index; `layout::build` bridges it into layout DTOs | `css_engine/` |
-| Layout | Block/inline/flex boxes, UA-like text rhythm, margin collapse to parent margin edges, line boxes with word-wrap and per-run height, block edge geometry (`margin`/`padding`/`border`), flexbox, floats (position only), percent sizes | `layout/` |
+| Layout | Block/inline/flex boxes, UA-like text rhythm, margin collapse to parent margin edges, line boxes with word-wrap and per-run height, block edge geometry (`margin`/`padding`/`border`), flexbox, floats (position only), percent sizes, overflow clipping (hidden/clip/scroll/alpha paint clip; scrollbars deferred) | `layout/` |
 | Text | FreeType via fontconfig, weight matching, CSS font-size scaling, baseline metrics, alpha-blended runs, bitmap fallback | `text/` |
 | Paint | Phases 0–2: `PaintContext`, debug overlays, per-side borders, bg propagation, list markers, `<hr>`, continuous inline decorations | `render/` |
 
@@ -116,16 +116,20 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
 - [~] D.1 `box-sizing: border-box`; negative margins; `overflow`
   hidden/scroll/clip (+ scrollbars later). *(box-sizing done — content +
   percent widths resolve through the bridge into `resolve_content_width`;
-  new `tests/test_layout.cpp` asserts content/border box geometry, explicit
-  `auto` centering, and block children placed at margin + padding + border.
-  Remaining: negative margins, overflow.)*
+  overflow clipping done — content (text runs + children) is clipped to the
+  padding box when overflow is not Visible; background/border paint is NOT
+  clipped. new `tests/test_layout.cpp` asserts overflow bridging via
+  test_overflow_clip. Remaining: negative margins, scrollbar painting,
+  scroll state for overflow: scroll/auto.)*
 - [~] D.2 Positioning: `relative` → `absolute` → `fixed` → `sticky`, then
   `z-index`/stacking contexts (painting-plan Phase 5 depends on this).
   *(Geometry done: `relative` offsets in flow; `absolute`/`fixed` are
-  out-of-flow, resolved against the nearest positioned ancestor (fixed → root),
-  positioned by top/right/bottom/left insets, with explicit/percent/stretch/
-  shrink-to-fit widths. Resolver inset parsing fixed to accept bare numbers
-  (`top: 0`). Unit-tested; fuzzer clean. `z-index` paint order landed separately (D.2b).
+  out-of-flow, resolved against the nearest positioned ancestor (fixed →
+  viewport), positioned by top/right/bottom/left insets, with explicit/percent/
+  stretch/shrink-to-fit widths. `fixed` is now viewport-relative (not
+  root-relative) and offsets by the top bar height when painted. Resolver inset
+  parsing fixed to accept bare numbers (`top: 0`). Unit-tested; fuzzer clean.
+  `z-index` paint order landed separately (D.2b).
   Remaining: `sticky` and absolute children of flex containers.)*
 - [ ] D.3 Float text wrap-around (line boxes around floats).
 - [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
