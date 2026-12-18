@@ -136,6 +136,7 @@ std::string welcome_html() {
       <li>Basic block/text layout and painting</li>
     </ul>
     <p>Try: type a local file path or <a href="file:///tmp/test.html">file:// URL</a> and press Enter.</p>
+    <p>Feature demo: <a href="file:///home/tomrasq/dev/hound/tests/fixtures/features.html">features.html</a> (@media, flexbox, images).</p>
   </body>
 </html>
 )HTML";
