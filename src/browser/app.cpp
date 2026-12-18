@@ -715,7 +715,7 @@ int run() {
     const int content_h = hound::render::document_height(state.document, layout.content_area.w, g_fonts);
     const int content_w = hound::render::document_width(state.document);
     const float max_scroll_y = std::max(0.0f, static_cast<float>(content_h - layout.content_area.h + 40));
-    const float max_scroll_x = std::max(0.0f, static_cast<float>(content_w - layout.content_area.w + 40));
+    const float max_scroll_x = std::max(0.0f, static_cast<float>(content_w - layout.content_area.w));
     clamp_scroll(state, max_scroll_y, max_scroll_x);
 
     render(*platform, state);
