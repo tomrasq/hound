@@ -83,6 +83,7 @@ class PaintContext {
 int measure_inline_width(const FontContext& fonts, const layout::Box& box,
                          std::string_view text);
 int measure_inline_line_height(const FontContext& fonts, const layout::Box& box);
+int measure_inline_ascent(const FontContext& fonts, const layout::Box& box);
 
 int document_height(const layout::DocumentLayout& doc, int content_width,
                     const FontContext& fonts = {});

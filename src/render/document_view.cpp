@@ -424,8 +424,8 @@ void paint_tree(PaintContext& ctx, const layout::Box& box,
       for (std::size_t k = i; k <= j; ++k) {
         const auto& run = lb.runs[k];
         if (!run.box) continue;
-        draw_text_any(ctx, run.text, ctx.sx(ox + run.x), ctx.sy(line_top),
-                      style_for_box(*run.box));
+        const Style s = style_for_box(*run.box);
+        draw_text_any(ctx, run.text, ctx.sx(ox + run.x), ctx.sy(line_top + run.y), s);
       }
       i = j + 1;
     }
@@ -540,6 +540,13 @@ int measure_inline_width(const FontContext& fonts, const layout::Box& box,
 
 int measure_inline_line_height(const FontContext& fonts, const layout::Box& box) {
   return line_height_any(fonts, style_for_box(box));
+}
+
+int measure_inline_ascent(const FontContext& fonts, const layout::Box& box) {
+  const Style style = style_for_box(box);
+  const text::Font* font = font_for(fonts, style);
+  if (font) return font->ascent();
+  return static_cast<int>(text::glyph_height * style.scale * 0.8);
 }
 
 int document_height(const layout::DocumentLayout& doc, int /*content_width*/,

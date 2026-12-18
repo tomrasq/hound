@@ -1216,12 +1216,26 @@ void build_boxes(const dom::Node& node, DocumentLayout& layout, BuildState& stat
                                           const hound::css::resolver::ComputedStyle*>& style_map,
                  const std::string& base_url) {
   if (node.type == dom::NodeType::Text) {
-    // Text becomes an anonymous inline box carrying the current style + href.
+    // Text becomes an anonymous inline box carrying the current text style.
+    // Border/background belong to the element box, not to each text run.
+    // Only strip decorations when the text is directly inside a block
+    // container; inline-element decorations (e.g. <span style="border">) are
+    // carried on their text runs in this simplified layout model.
     auto tb = std::make_shared<Box>();
     tb->display = BoxDisplay::Inline;
     tb->text = node.text;
     tb->href = state.href;
     tb->style = state.style;
+    const bool parent_is_inline =
+        state.current_box && state.current_box->display == BoxDisplay::Inline;
+    if (!parent_is_inline) {
+      tb->style.border_widths = {};
+      tb->style.border_width = std::nullopt;
+      tb->style.border_styles = {};
+      tb->style.border_colors = {};
+      tb->style.border_color = std::nullopt;
+      tb->style.background_color = std::nullopt;
+    }
     tb->parent = state.current_box;
     if (state.current_box) {
       state.current_box->children.push_back(tb);
@@ -1455,6 +1469,10 @@ std::vector<LineBox> flow_inline(const Box& block,
     if (metrics.line_height) return metrics.line_height(b);
     return 20;
   };
+  auto run_ascent = [&](const Box& b) -> int {
+    if (metrics.ascent) return metrics.ascent(b);
+    return run_line_h(b); // fallback: top-align (legacy)
+  };
   const int block_line_h = run_line_h(block);
 
   const auto toks = tokenize_inline(segments);
@@ -1463,16 +1481,31 @@ std::vector<LineBox> flow_inline(const Box& block,
   int cur_x = 0;
   int pending_space = 0;  // width of a space passed but not yet committed
   int cur_line_h = block_line_h;
+  int cur_ascent = 0;
+  int cur_descent = 0;
 
   auto flush_line = [&]() {
     if (!cur.runs.empty()) {
-      cur.height = cur_line_h;
+      // Baseline alignment: compute line height from max ascent+descent, then
+      // shift runs so their baselines share a common line.
+      const int baseline = cur_ascent;
+      const int line_h = std::max(cur_line_h, baseline + cur_descent);
+      for (auto& r : cur.runs) {
+        if (!r.box) continue;
+        const int ra = run_ascent(*r.box);
+        const int rh = run_line_h(*r.box);
+        (void)rh;
+        r.y = baseline - ra;
+      }
+      cur.height = line_h;
       lines.push_back(cur);
     }
     cur = LineBox{};
     cur_x = 0;
     pending_space = 0;
     cur_line_h = block_line_h;
+    cur_ascent = 0;
+    cur_descent = 0;
   };
 
   for (const auto& t : toks) {
@@ -1487,6 +1520,8 @@ std::vector<LineBox> flow_inline(const Box& block,
     // Word token.
     const int w = word_width(*t.box, t.text);
     const int rh = run_line_h(*t.box);
+    const int ra = run_ascent(*t.box);
+    const int rd = std::max(0, rh - ra);
     if (cur.runs.empty()) {
       pending_space = 0;  // hang leading space on a fresh line
     } else if (cur_x + pending_space + w > content_w) {
@@ -1503,6 +1538,8 @@ std::vector<LineBox> flow_inline(const Box& block,
     cur.runs.push_back(run);
     cur_x += w;
     if (rh > cur_line_h) cur_line_h = rh;
+    if (ra > cur_ascent) cur_ascent = ra;
+    if (rd > cur_descent) cur_descent = rd;
   }
   flush_line();
 

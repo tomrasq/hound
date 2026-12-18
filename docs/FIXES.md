@@ -17,6 +17,31 @@ Conventions:
 
 ---
 
+## Inline baseline alignment and block text decoration leak
+
+- **commit:** 8b6fe92
+- **symptom:** On `tests/test_pages/text.html`, mixed-size inline spans on one
+  line were top-aligned (Firefox aligns baselines). In bordered block boxes,
+  the text runs themselves were painted with the block's border/background.
+- **root cause:** `flow_inline` sized a line by the tallest run but placed
+  every run at `y=0` (no baseline alignment). Anonymous text nodes copied the
+  full parent box style, so block border/background decorations were applied
+  per text run during inline painting.
+- **where / fix:**
+  - `src/layout/document_layout.h/.cpp` (`InlineRun.y`, `InlineMetrics.ascent`,
+    `flow_inline`): compute per-run ascent/descent and offset runs to a common
+    baseline.
+  - `src/render/document_view.h/.cpp`, `src/browser/app.cpp`: provide ascent
+    measurement and paint runs at their line-relative `y`.
+  - `src/layout/document_layout.cpp` (`build_boxes`): strip block
+    border/background from anonymous text nodes (keep inline-element
+    decorations).
+  - `tests/test_layout.cpp`: baseline-offset assertion and inline-decoration
+    regression tests.
+- **test:** `ctest` 5/5.
+
+---
+
 ## Welcome-page vertical rhythm and block edge geometry
 
 - **commit:** d37786e

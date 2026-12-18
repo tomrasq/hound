@@ -34,6 +34,7 @@ struct InlineRun {
   const Box* box = nullptr;
   std::string text;
   int x = 0;
+  int y = 0;      // top offset within the line box (for baseline alignment)
   int width = 0;
 };
 
@@ -57,6 +58,7 @@ struct FlowSegment {
 struct InlineMetrics {
   std::function<int(const Box& box, std::string_view text)> width;
   std::function<int(const Box& box)> line_height;
+  std::function<int(const Box& box)> ascent; // baseline from line top, for mixed-font alignment
 };
 
 // Flow inline segments into line boxes: word-wrap at `block.content_box.w`,

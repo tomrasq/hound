@@ -116,6 +116,9 @@ void size_document(hound::layout::DocumentLayout& doc, int containing_width) {
   metrics.line_height = [](const hound::layout::Box& box) -> int {
     return hound::render::measure_inline_line_height(g_fonts, box);
   };
+  metrics.ascent = [](const hound::layout::Box& box) -> int {
+    return hound::render::measure_inline_ascent(g_fonts, box);
+  };
   hound::layout::layout_boxes(doc.root, containing_width, metrics);
 }
 

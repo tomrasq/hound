@@ -57,6 +57,10 @@ layout::InlineMetrics rhythm_metrics() {
         const int fs = b.style.font_size_px.value_or(16);
         return static_cast<int>(fs * 1.2);
     };
+    m.ascent = [](const layout::Box& b) -> int {
+        const int fs = b.style.font_size_px.value_or(16);
+        return static_cast<int>(fs * 0.8);
+    };
     return m;
 }
 
@@ -334,6 +338,38 @@ static void test_block_auto_margins() {
           body->content_box.x + (body->content_box.w - d->content_box.w) / 2);
 }
 
+// Text nodes must not inherit their parent's border/background box.
+static void test_inline_text_no_border() {
+    std::cout << "test_inline_text_no_border" << std::endl;
+    auto doc = html::parse(R"HTML(
+        <html><body>
+          <div style="border:2px solid #333; padding:4px">hello</div>
+        </body></html>)HTML");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+    const layout::Box* div = find_box(dl.root, "div");
+    CHECK(div && !div->children.empty());
+    if (!div || div->children.empty()) return;
+    const auto& t = *div->children.front();
+    CHECK(t.display == layout::BoxDisplay::Inline);
+    CHECK(!t.style.border_color.has_value());
+    CHECK(!t.style.border_widths.top.has_value());
+}
+
+// Inline-element decorations (e.g. <span style="border">) still paint on runs.
+static void test_inline_span_border_kept() {
+    std::cout << "test_inline_span_border_kept" << std::endl;
+    auto doc = html::parse(R"HTML(
+        <html><body><p>hi <span style="border:1px solid red">box</span></p></body></html>)HTML");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics());
+    const layout::Box* span = find_box(dl.root, "span");
+    CHECK(span && !span->children.empty());
+    if (!span || span->children.empty()) return;
+    const auto& t = *span->children.front();
+    CHECK(t.style.border_color.has_value() || t.style.border_widths.top.has_value());
+}
+
 // A larger inline span grows the struck line box so text cannot overlap.
 static void test_inline_line_height() {
     std::cout << "test_inline_line_height" << std::endl;
@@ -345,6 +381,16 @@ static void test_inline_line_height() {
     CHECK(p != nullptr);
     if (!p || p->line_boxes.empty()) return;
     CHECK(p->line_boxes[0].height == 28);  // 24px * 1.2
+    // Baseline alignment: the 16px runs are shifted down so their baselines
+    // line up with the larger 24px span (ascent 19px), not top-aligned.
+    bool saw_small = false;
+    bool saw_large = false;
+    for (const auto& run : p->line_boxes[0].runs) {
+        const int fs = run.box ? run.box->style.font_size_px.value_or(16) : 16;
+        if (fs == 16) { saw_small = true; CHECK(run.y == 7); }
+        if (fs == 24) { saw_large = true; CHECK(run.y == 0); }
+    }
+    CHECK(saw_small && saw_large);
 }
 
 // Image loading: a small PNG decodes to the expected RGBA dimensions.
@@ -382,6 +428,8 @@ int main() {
     test_inline_line_height();
     test_block_edge_geometry();
     test_block_auto_margins();
+    test_inline_text_no_border();
+    test_inline_span_border_kept();
     test_image_load();
     if (g_failures) {
         std::cerr << "=== " << g_failures << " FAILURE(S) ===" << std::endl;
