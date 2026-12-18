@@ -61,7 +61,7 @@ class PaintContext {
                              : (area_.x + kContentPadding - scroll_x_ + doc_x);
   }
   int sy(int doc_y) const {
-    return viewport_relative ? doc_y
+    return viewport_relative ? (area_.y + doc_y)
                              : (area_.y + kContentPadding - scroll_y_ + doc_y);
   }
 

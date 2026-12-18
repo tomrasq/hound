@@ -486,7 +486,7 @@ std::string hit_test_box(const layout::Box& box,
   // content-padding-relative scroll offset applied to normal-flow boxes.
   const int ox = skip_scroll ? (area.x + box.content_box.x)
                              : (area.x + kContentPadding - scroll_x + box.content_box.x);
-  const int oy = skip_scroll ? box.content_box.y
+  const int oy = skip_scroll ? (area.y + box.content_box.y)
                              : (area.y + kContentPadding - scroll_y + box.content_box.y);
 
   for (const auto& lb : box.line_boxes) {
@@ -530,13 +530,13 @@ PaintContext::~PaintContext() { platform_.clear_clip(); }
 
 void PaintContext::fill(const gfx::Rect& doc_rect, gfx::Color color) {
   if (doc_rect.w <= 0 || doc_rect.h <= 0) return;
-  const gfx::Rect rect = intersect(viewport_relative ? gfx::Rect{area_.x + doc_rect.x, doc_rect.y, doc_rect.w, doc_rect.h} : screen(doc_rect), clips_.back());
+  const gfx::Rect rect = intersect(viewport_relative ? gfx::Rect{area_.x + doc_rect.x, area_.y + doc_rect.y, doc_rect.w, doc_rect.h} : screen(doc_rect), clips_.back());
   if (rect.w <= 0 || rect.h <= 0) return;
   platform_.fill_rect(rect, color);
 }
 
 void PaintContext::push_clip(const gfx::Rect& doc_rect) {
-  clips_.push_back(intersect(viewport_relative ? gfx::Rect{area_.x + doc_rect.x, doc_rect.y, doc_rect.w, doc_rect.h} : screen(doc_rect), clips_.back()));
+  clips_.push_back(intersect(viewport_relative ? gfx::Rect{area_.x + doc_rect.x, area_.y + doc_rect.y, doc_rect.w, doc_rect.h} : screen(doc_rect), clips_.back()));
   platform_.set_clip(clips_.back());
 }
 
