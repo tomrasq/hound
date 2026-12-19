@@ -762,13 +762,15 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
             child->border_box.x - child_ml, child->border_box.y - child_mt,
             child->border_box.w + child_ml + child_mr,
             child->border_box.h + child_mt + child_mb};
-        // Record float in absolute (document) coordinates for inline wrap-around.
+        // Record float margin box in absolute (document) coordinates for inline
+        // wrap-around. Text flows around the float's margin box, not just its
+        // border box, so there's always margin space between float and text.
         // flow_inline converts from absolute to the block's content-box coordinates.
         gfx::Rect float_box{
-            child->border_box.x,
-            child->border_box.y,
-            child->border_box.w,
-            child->border_box.h};
+            child->margin_box.x,
+            child->margin_box.y,
+            child->margin_box.w,
+            child->margin_box.h};
         if (child->style.float_ == css::Float::Left) {
           left_floats.push_back(float_box);
         } else {
