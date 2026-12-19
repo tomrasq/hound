@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iostream>
 #include <numeric>
 #include <string_view>
 #include <unordered_map>
@@ -272,7 +273,7 @@ int max_content_width(const Box& box, const InlineMetrics& metrics) {
     Box tmp;
     tmp.style.text_align = box.style.text_align;
     tmp.content_box.w = 1000000;
-    auto lbs = flow_inline(tmp, segs, metrics);
+    auto lbs = flow_inline(tmp, segs, metrics, {}, {});
     if (!lbs.empty()) {
       int ext = 0;
       for (const auto& r : lbs[0].runs) ext = std::max(ext, r.x + r.width);
@@ -393,7 +394,9 @@ void position_flex_items(const Box& box,
 // Forward declarations: layout_box and layout_flex call each other.
 void layout_box(Box& box, int containing_width, int content_x, int content_y,
                 const InlineMetrics& metrics, int override_w,
-                int viewport_width, int viewport_height);
+                int viewport_width, int viewport_height,
+                const std::vector<gfx::Rect>& left_floats = {},
+                const std::vector<gfx::Rect>& right_floats = {});
 // Positions an absolutely/fixed-positioned child out of flow, relative to its
 // containing block (defined after layout_box).
 void layout_absolute_child(Box& child, const InlineMetrics& metrics,
@@ -403,7 +406,9 @@ void layout_absolute_child(Box& child, const InlineMetrics& metrics,
 // return the container's content height. Phase 3 subset: no wrap, no reverse.
 int layout_flex(Box& box, int content_w, int content_x, int content_y,
                 const InlineMetrics& metrics, int viewport_width,
-                int viewport_height) {
+                int viewport_height,
+                const std::vector<gfx::Rect>& left_floats = {},
+                const std::vector<gfx::Rect>& right_floats = {}) {
   std::vector<Box*> items;
   for (auto& child : box.children) {
     if (child->display == BoxDisplay::Block || child->display == BoxDisplay::Flex) {
@@ -470,7 +475,7 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
       int max_cross = 0;
       for (int i = 0; i < n; ++i) {
         layout_box(*items[i], main_sz[i], content_x, content_y, metrics, main_sz[i],
-                   viewport_width, viewport_height);
+                   viewport_width, viewport_height, left_floats, right_floats);
         cross_sz[i] = items[i]->border_box.h;
         max_cross = std::max(max_cross, cross_sz[i]);
       }
@@ -544,7 +549,7 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
       int line_max_cross = 0;
       for (int idx : line) {
         layout_box(*items[idx], main_sz[idx], content_x, line_cross, metrics, main_sz[idx],
-                   viewport_width, viewport_height);
+                   viewport_width, viewport_height, left_floats, right_floats);
         cross_sz[idx] = items[idx]->border_box.h;
         line_max_cross = std::max(line_max_cross, cross_sz[idx]);
       }
@@ -579,7 +584,7 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
                            : content_w;
     cross_sz[i] = item_w;
     layout_box(*items[i], item_w, content_x, content_y, metrics, item_w,
-               viewport_width, viewport_height);
+               viewport_width, viewport_height, left_floats, right_floats);
     main_sz[i] = items[i]->border_box.h;
     max_cross_w = std::max(max_cross_w, items[i]->margin_box.w);
   }
@@ -619,9 +624,17 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
 
 void layout_box(Box& box, int containing_width, int content_x, int content_y,
                 const InlineMetrics& metrics, int override_w,
-                int viewport_width, int viewport_height) {
+                int viewport_width, int viewport_height,
+                const std::vector<gfx::Rect>& parent_left_floats,
+                const std::vector<gfx::Rect>& parent_right_floats) {
   if (box.display == BoxDisplay::None) return;
   if (box.display == BoxDisplay::Inline) return;
+
+  // Floats laid out so far (border_box in content-box coordinates).
+  // Start with floats from the parent (siblings of this box), then add floats
+  // from this box's own children as they are laid out.
+  std::vector<gfx::Rect> left_floats = parent_left_floats;
+  std::vector<gfx::Rect> right_floats = parent_right_floats;
 
   const int mt = resolve_side(box.style.margin.top, containing_width, 0);
   const int mr = resolve_side(box.style.margin.right, containing_width, 0);
@@ -670,10 +683,9 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
     int last_block_child_mb = 0;
     bool last_was_block = false;
     std::vector<FlowSegment> group;
-
     auto flush_group = [&]() {
       if (group.empty()) return;
-      auto lbs = flow_inline(box, group, metrics);
+      auto lbs = flow_inline(box, group, metrics, left_floats, right_floats);
       const int base = cursor_y - content_y;
       int group_h = 0;
       bool has_inline = false;
@@ -722,7 +734,7 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         int child_ml = resolve_side(child->style.margin.left, content_w, 0);
         int child_mr = resolve_side(child->style.margin.right, content_w, 0);
         layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1,
-                   viewport_width, viewport_height);
+                   viewport_width, viewport_height, {}, {});
         if (child->style.float_ == css::Float::Left) {
           child->content_box.x = content_x + child_ml;
           child->content_box.y = cursor_y + child_mt;
@@ -750,6 +762,18 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
             child->border_box.x - child_ml, child->border_box.y - child_mt,
             child->border_box.w + child_ml + child_mr,
             child->border_box.h + child_mt + child_mb};
+        // Record float in absolute (document) coordinates for inline wrap-around.
+        // flow_inline converts from absolute to the block's content-box coordinates.
+        gfx::Rect float_box{
+            child->border_box.x,
+            child->border_box.y,
+            child->border_box.w,
+            child->border_box.h};
+        if (child->style.float_ == css::Float::Left) {
+          left_floats.push_back(float_box);
+        } else {
+          right_floats.push_back(float_box);
+        }
         continue;
       }
 
@@ -786,7 +810,8 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
                  content_x + child_ml + child_pl + child_bl,
                  cursor_y + gap + resolve_side(child->style.padding.top, content_w, 0) +
                      css::border_width(child->style, css::Side::Top, content_w),
-                 metrics, -1, viewport_width, viewport_height);
+                 metrics, -1, viewport_width, viewport_height,
+                 left_floats, right_floats);
 
       // Auto horizontal margins: center the child within parent's content area
       const int auto_space =
@@ -947,7 +972,8 @@ void layout_absolute_child(Box& child, const InlineMetrics& metrics,
   if (w_content < 0) w_content = 0;
 
   // Lay out at the origin first so the height is known (bottom inset needs it).
-  layout_box(child, cb_w, 0, 0, metrics, w_content, viewport_width, viewport_height);
+  layout_box(child, cb_w, 0, 0, metrics, w_content, viewport_width, viewport_height,
+             {}, {});
   const int h_border = child.border_box.h;
 
   // Target border-box position from the insets.
@@ -1483,7 +1509,9 @@ std::vector<FlowToken> tokenize_inline(const std::vector<FlowSegment>& segments)
 
 std::vector<LineBox> flow_inline(const Box& block,
                                  const std::vector<FlowSegment>& segments,
-                                 const InlineMetrics& metrics) {
+                                 const InlineMetrics& metrics,
+                                 const std::vector<gfx::Rect>& left_floats,
+                                 const std::vector<gfx::Rect>& right_floats) {
   std::vector<LineBox> lines;
   const int content_w = block.content_box.w;
   if (content_w <= 0) return lines;
@@ -1510,6 +1538,35 @@ std::vector<LineBox> flow_inline(const Box& block,
   int cur_line_h = block_line_h;
   int cur_ascent = 0;
   int cur_descent = 0;
+  int cur_y = 0;  // y position of current line being built (content-box relative)
+
+  // Compute available horizontal space for a line at vertical position `y`,
+  // accounting for left/right floats that overlap the line's vertical range.
+  // Floats are stored in absolute coordinates; convert to content-box relative.
+  const int box_x = block.content_box.x;
+  const int box_y = block.content_box.y;
+  auto avail_width_at = [&](int y) -> std::pair<int, int> {
+    // Returns {left_margin, right_margin} in content-box coordinates.
+    int left_margin = 0;
+    int right_margin = 0;
+    const int line_bottom = y + block_line_h;
+    for (const auto& f : left_floats) {
+      const int fy = f.y - box_y;
+      if (fy < line_bottom && fy + f.h > y) {
+        const int fx = f.x - box_x;
+        left_margin = std::max(left_margin, static_cast<int>(fx + f.w));
+      }
+    }
+    for (const auto& f : right_floats) {
+      const int fy = f.y - box_y;
+      if (fy < line_bottom && fy + f.h > y) {
+        const int fx = f.x - box_x;
+        right_margin = std::max(right_margin,
+                                static_cast<int>(content_w - fx));
+      }
+    }
+    return {left_margin, right_margin};
+  };
 
   auto flush_line = [&]() {
     if (!cur.runs.empty()) {
@@ -1526,6 +1583,7 @@ std::vector<LineBox> flow_inline(const Box& block,
       }
       cur.height = line_h;
       lines.push_back(cur);
+      cur_y += line_h;  // advance vertical cursor
     }
     cur = LineBox{};
     cur_x = 0;
@@ -1549,10 +1607,25 @@ std::vector<LineBox> flow_inline(const Box& block,
     const int rh = run_line_h(*t.box);
     const int ra = run_ascent(*t.box);
     const int rd = std::max(0, rh - ra);
+
+    // Compute available width for this line based on float overlap.
+    const auto [lm, rm] = avail_width_at(cur_y);
+    const int start_x = lm;
+    const int max_x = content_w - rm;
+
+    // If starting a fresh line, position after left floats.
     if (cur.runs.empty()) {
       pending_space = 0;  // hang leading space on a fresh line
-    } else if (cur_x + pending_space + w > content_w) {
-      flush_line();  // wrap; the pending space is hung at the line end
+      cur_x = start_x;
+    }
+    // Wrap if the word doesn't fit in the available width.
+    else if (cur_x + pending_space + w > max_x) {
+      flush_line();
+      cur_y += cur.height;  // advance past the flushed line
+      // Recompute margins for the new line.
+      const auto [lm2, rm2] = avail_width_at(cur_y);
+      cur_x = lm2;
+      pending_space = 0;
     } else if (pending_space > 0) {
       cur_x += pending_space;  // commit the inter-word space
       pending_space = 0;
@@ -1570,21 +1643,27 @@ std::vector<LineBox> flow_inline(const Box& block,
   }
   flush_line();
 
-  // Horizontal alignment within each line.
+  // Horizontal alignment within each line (respects float margins).
   for (auto& lb : lines) {
     int right_edge = 0;
     for (const auto& r : lb.runs) right_edge = std::max(right_edge, r.x + r.width);
     int offset = 0;
     if (block.style.text_align == css::TextAlign::Center) {
-      offset = (content_w - right_edge) / 2;
+      // Center within the *available* width (excluding floats at this line's y).
+      const auto [lm, rm] = avail_width_at(lb.y);
+      const int avail_w = content_w - lm - rm;
+      offset = lm + std::max(0, avail_w - right_edge) / 2;
     } else if (block.style.text_align == css::TextAlign::Right) {
-      offset = content_w - right_edge;
+      const auto [lm, rm] = avail_width_at(lb.y);
+      offset = content_w - rm - right_edge;
     }
     if (offset < 0) offset = 0;
     for (auto& r : lb.runs) r.x += offset;
   }
 
-  // Vertical stacking.
+  // Vertical stacking (y values are relative to content box).
+  // cur_y already tracks this during the loop, but lines were flushed with
+  // y positions relative to their own cur_y. Reset them here for clarity.
   int y = 0;
   for (auto& lb : lines) {
     lb.y = y;
@@ -1597,7 +1676,8 @@ void layout_boxes(Box& root, int containing_width, const InlineMetrics& metrics,
                   int viewport_width, int viewport_height) {
   prepare_flex(root);
   compute_widths(root, containing_width);
-  layout_box(root, containing_width, 0, 0, metrics, -1, viewport_width, viewport_height);
+  layout_box(root, containing_width, 0, 0, metrics, -1, viewport_width, viewport_height,
+             {}, {});
 }
 
 } // namespace hound::layout

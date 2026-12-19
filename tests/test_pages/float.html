@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Float Test</title>
+<style>
+  body { margin: 24px; font-family: sans-serif; font-size: 16px; }
+
+  .float-left {
+    float: left;
+    width: 120px;
+    height: 120px;
+    margin: 0 20px 20px 0;
+    background-color: #d7ffd7;
+    border: 2px solid #333;
+    padding: 10px;
+    box-sizing: border-box;
+  }
+
+  .float-right {
+    float: right;
+    width: 120px;
+    height: 120px;
+    margin: 0 0 20px 20px;
+    background-color: #ffd7d7;
+    border: 2px solid #333;
+    padding: 10px;
+    box-sizing: border-box;
+  }
+</style>
+</head>
+<body>
+  <h1>Float Test</h1>
+  <p>Test float text wrap-around. Text should flow around floated boxes.</p>
+
+  <h2>Float Left</h2>
+  <div class="float-left">Float Left</div>
+  <p>Text should wrap around this floated box on the left side. The text should start after the float and continue on the same line if there's enough space. When the float ends, text should return to the full width of the container.</p>
+
+  <h2>Float Right</h2>
+  <div class="float-right">Float Right</div>
+  <p>Text should wrap around this floated box on the right side. The text should end before the float and continue on the same line if there's enough space. When the float ends, text should return to the full width of the container.</p>
+
+  <h2>Multiple Floats</h2>
+  <div class="float-left">Left 1</div>
+  <div class="float-right">Right 1</div>
+  <p>Text between two floated boxes should be squeezed in the middle. When both floats end, text returns to full width.</p>
+</body>
+</html>

@@ -63,9 +63,14 @@ struct InlineMetrics {
 
 // Flow inline segments into line boxes: word-wrap at `block.content_box.w`,
 // apply `block.text_align`, honor <br> breaks. Pure layout, no painting.
+// `floats` lists floated boxes (border_box in content-box coordinates) that
+// lines must wrap around: left floats reduce width from the left, right
+// floats from the right.
 std::vector<LineBox> flow_inline(const Box& block,
                                  const std::vector<FlowSegment>& segments,
-                                 const InlineMetrics& metrics);
+                                 const InlineMetrics& metrics,
+                                 const std::vector<gfx::Rect>& left_floats = {},
+                                 const std::vector<gfx::Rect>& right_floats = {});
 
 // A box carries two distinct concerns, set in separate passes:
 //   * style fields (ComputedStyle)  — set by the style pass (build_boxes)
