@@ -749,15 +749,60 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
                    float_top + child_mt + fbt + fpt, metrics, -1,
                    viewport_width, viewport_height, {}, {});
 
-        // Anchor left/right floats to the content edges. layout_box already
-        // positioned the float vertically; only x needs adjusting.
+        // Anchor left/right floats. Start at float_top; if previous floats
+        // occupy that edge, place next to them when they overlap vertically and
+        // there is room, otherwise drop below the lowest overlapping float.
         const int margin_w = child->content_box.w + fpl + fpr + fbl + fbr + child_ml + child_mr;
-        child->margin_box.x = child->style.float_ == css::Float::Left
-                                  ? content_x
-                                  : content_x + content_w - margin_w;
-        child->border_box.x = child->margin_box.x + child_ml;
-        child->padding_box.x = child->border_box.x + fbl;
-        child->content_box.x = child->padding_box.x + fpl;
+        const int margin_h = child->content_box.h + fpt + fpb + fbt + fbb + child_mt + child_mb;
+        const int box_x = box.content_box.x;
+        const int box_y = box.content_box.y;
+        int place_y = float_top;
+        int place_x = (child->style.float_ == css::Float::Left)
+                          ? content_x
+                          : content_x + content_w - margin_w;
+        bool placed = false;
+        for (int tries = 0; tries < 64 && !placed; ++tries) {
+          int left_edge = 0;
+          int right_edge = content_w;
+          for (const auto& f : left_floats) {
+            const int fy = f.y - box_y;
+            if (fy < place_y + margin_h && fy + f.h > place_y)
+              left_edge = std::max(left_edge, static_cast<int>((f.x - box_x) + f.w));
+          }
+          for (const auto& f : right_floats) {
+            const int fy = f.y - box_y;
+            if (fy < place_y + margin_h && fy + f.h > place_y)
+              right_edge = std::min(right_edge, static_cast<int>(f.x - box_x));
+          }
+          const int cand_x = (child->style.float_ == css::Float::Left)
+                                 ? content_x + left_edge
+                                 : content_x + right_edge - margin_w;
+          const bool fits = (child->style.float_ == css::Float::Left)
+                                ? (left_edge + margin_w <= right_edge)
+                                : (left_edge <= right_edge - margin_w);
+          if (fits) {
+            place_x = cand_x;
+            placed = true;
+            break;
+          }
+          int next_y = place_y + 1;
+          for (const auto& f : left_floats) {
+            const int fy = f.y - box_y;
+            if (fy < place_y + margin_h && fy + f.h > place_y) next_y = std::max(next_y, fy + f.h);
+          }
+          for (const auto& f : right_floats) {
+            const int fy = f.y - box_y;
+            if (fy < place_y + margin_h && fy + f.h > place_y) next_y = std::max(next_y, fy + f.h);
+          }
+          if (next_y <= place_y) break;
+          place_y = next_y;
+        }
+        if (!placed) place_x = (child->style.float_ == css::Float::Left) ? content_x : content_x + content_w - margin_w;
+        const int dy = place_y - child->margin_box.y;
+        const int dx = place_x - child->margin_box.x;
+        // layout_box positioned the float as if at content_x; shift subtree so
+        // the float's own children move with it.
+        if (dx != 0 || dy != 0) offset_subtree(*child, dx, dy);
         // Record float margin box in absolute (document) coordinates for inline
         // wrap-around. Text flows around the float's margin box, not just its
         // border box, so there's always margin space between float and text.
@@ -1619,11 +1664,30 @@ std::vector<LineBox> flow_inline(const Box& block,
     // Wrap if the word doesn't fit in the available width.
     else if (cur_x + pending_space + w > max_x) {
       flush_line();
-      cur_y += cur.height;  // advance past the flushed line
-      // Recompute margins for the new line.
-      const auto [lm2, rm2] = avail_width_at(cur_y);
+      // flush_line advanced cur_y; recompute margins for the new line.
+      auto [lm2, rm2] = avail_width_at(cur_y);
+      int max_x2 = content_w - rm2;
       cur_x = lm2;
       pending_space = 0;
+      // If floats leave too little horizontal room, drop below them.
+      while (cur_x + w > max_x2 && (lm2 > 0 || rm2 > 0)) {
+        int next_y = cur_y + block_line_h;
+        for (const auto& f : left_floats) {
+          const int fy = f.y - box_y;
+          if (fy < cur_y + block_line_h && fy + f.h > cur_y)
+            next_y = std::max(next_y, fy + f.h);
+        }
+        for (const auto& f : right_floats) {
+          const int fy = f.y - box_y;
+          if (fy < cur_y + block_line_h && fy + f.h > cur_y)
+            next_y = std::max(next_y, fy + f.h);
+        }
+        if (next_y <= cur_y) break;
+        cur_y = next_y;
+        std::tie(lm2, rm2) = avail_width_at(cur_y);
+        max_x2 = content_w - rm2;
+        cur_x = lm2;
+      }
     } else if (pending_space > 0) {
       cur_x += pending_space;  // commit the inter-word space
       pending_space = 0;

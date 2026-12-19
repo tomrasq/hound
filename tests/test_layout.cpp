@@ -397,6 +397,98 @@ static void test_float_wrap_and_alignment() {
     CHECK(found_full_width_line);
 }
 
+static void test_float_right_wrap() {
+    std::cout << "test_float_right_wrap" << std::endl;
+    auto doc = html::parse(
+        "<html><body style=\"margin:0;\">"
+        "<div style=\"float:right; width:80px; height:30px; margin:0 0 0 10px;\">R</div>"
+        "<p style=\"margin:0; font-size:16px; line-height:20px;\">Text should wrap around right float and continue below.</p>"
+        "</body></html>");
+    auto layout_doc = layout::build(doc);
+    layout::InlineMetrics metrics = stub_metrics();
+    metrics.line_height = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 12 / 10; };
+    metrics.ascent = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 8 / 10; };
+    layout::layout_boxes(layout_doc.root, 240, metrics, 240, 300);
+
+    const layout::Box* p = find_box(layout_doc.root, "p");
+    const layout::Box* float_box = nullptr;
+    std::function<void(const layout::Box&)> walk = [&](const layout::Box& b) {
+        if (!float_box && b.tag == "div" && b.style.float_ == css::Float::Right) { float_box = &b; return; }
+        for (const auto& c : b.children) walk(*c);
+    };
+    walk(layout_doc.root);
+    CHECK(p != nullptr);
+    CHECK(float_box != nullptr);
+    if (!p || !float_box) return;
+    CHECK(float_box->border_box.y == p->content_box.y);
+    CHECK(!p->line_boxes.empty());
+    if (p->line_boxes.empty()) return;
+    CHECK(p->line_boxes.front().runs.front().x == 0);
+    // Right float should sit at right edge.
+    CHECK(float_box->margin_box.x + float_box->margin_box.w == 240);
+}
+
+static void test_float_child_moves_with_float() {
+    std::cout << "test_float_child_moves_with_float" << std::endl;
+    auto doc = html::parse(
+        "<html><body style=\"margin:0;\">"
+        "<div style=\"float:right; width:100px; margin-left:10px; border:2px solid #333; padding:4px;\">"
+        "<div style=\"height:10px;\">inner</div>"
+        "</div>"
+        "<p style=\"margin:0;\">Text</p>"
+        "</body></html>");
+    auto layout_doc = layout::build(doc);
+    layout::InlineMetrics metrics = stub_metrics();
+    metrics.line_height = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 12 / 10; };
+    metrics.ascent = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 8 / 10; };
+    layout::layout_boxes(layout_doc.root, 300, metrics, 300, 200);
+
+    const layout::Box* float_box = nullptr;
+    std::function<void(const layout::Box&)> walk = [&](const layout::Box& b) {
+        if (!float_box && b.tag == "div" && b.style.float_ == css::Float::Right) { float_box = &b; return; }
+        for (const auto& c : b.children) walk(*c);
+    };
+    walk(layout_doc.root);
+    CHECK(float_box != nullptr);
+    if (!float_box) return;
+    CHECK(!float_box->children.empty());
+    if (float_box->children.empty()) return;
+    const auto& inner = *float_box->children[0];
+    // Inner block should be inside float content box (not left at original layout x).
+    CHECK(inner.content_box.x == float_box->content_box.x);
+    CHECK(inner.content_box.y >= float_box->content_box.y);
+}
+
+static void test_float_stacking_and_drop() {
+    std::cout << "test_float_stacking_and_drop" << std::endl;
+    // Two left floats that don't fit side-by-side: second should drop below first.
+    auto doc = html::parse(
+        "<html><body style=\"margin:0;\">"
+        "<div id=\"a\" style=\"float:left; width:80px; height:30px; margin:0 10px 0 0;\">A</div>"
+        "<div id=\"b\" style=\"float:left; width:80px; height:20px; margin:0 10px 0 0;\">B</div>"
+        "<p style=\"margin:0; font-size:16px; line-height:20px;\">Text after floats</p>"
+        "</body></html>");
+    auto layout_doc = layout::build(doc);
+    layout::InlineMetrics metrics = stub_metrics();
+    metrics.line_height = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 12 / 10; };
+    metrics.ascent = [](const layout::Box& b) -> int { return b.style.font_size_px.value_or(16) * 8 / 10; };
+    layout::layout_boxes(layout_doc.root, 120, metrics, 120, 200); // only room for one 90px margin box
+
+    std::vector<const layout::Box*> floats;
+    std::function<void(const layout::Box&)> walk = [&](const layout::Box& b) {
+        if (b.tag == "div" && b.style.float_ == css::Float::Left) floats.push_back(&b);
+        for (const auto& c : b.children) walk(*c);
+    };
+    walk(layout_doc.root);
+    CHECK(floats.size() == 2);
+    if (floats.size() != 2) return;
+    CHECK(floats[0]->margin_box.x == 0);
+    CHECK(floats[0]->margin_box.y == 0);
+    // Second can't fit beside first (90+90 > 120), so it drops below.
+    CHECK(floats[1]->margin_box.x == 0);
+    CHECK(floats[1]->margin_box.y == floats[0]->margin_box.y + floats[0]->margin_box.h);
+}
+
 static void test_positioning_combined() {
     std::cout << "test_positioning_combined" << std::endl;
     auto doc = html::parse(
@@ -709,6 +801,9 @@ int main() {
     test_position_fixed();
     test_position_sticky();
     test_float_wrap_and_alignment();
+    test_float_right_wrap();
+    test_float_child_moves_with_float();
+    test_float_stacking_and_drop();
     test_positioning_combined();
     test_overflow_clip();
     test_position_z_index();
