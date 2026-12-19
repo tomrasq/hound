@@ -733,19 +733,6 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         int child_mb = resolve_side(child->style.margin.bottom, content_w, 0);
         int child_ml = resolve_side(child->style.margin.left, content_w, 0);
         int child_mr = resolve_side(child->style.margin.right, content_w, 0);
-        layout_box(*child, content_w, content_x, cursor_y + child_mt, metrics, -1,
-                   viewport_width, viewport_height, {}, {});
-        if (child->style.float_ == css::Float::Left) {
-          child->content_box.x = content_x + child_ml;
-          // Floats clear preceding block content's margin bottom.
-          child->content_box.y = cursor_y + std::max(child_mt, prev_margin_bottom);
-        } else {
-          // Position at right edge of content area
-          child->content_box.x = content_x + content_w - child->content_box.w - child_mr;
-          // Floats clear preceding block content's margin bottom.
-          child->content_box.y = cursor_y + std::max(child_mt, prev_margin_bottom);
-        }
-        // Recompute derived rects after positioning
         const int fpt = resolve_side(child->style.padding.top, content_w, 0);
         const int fpr = resolve_side(child->style.padding.right, content_w, 0);
         const int fpb = resolve_side(child->style.padding.bottom, content_w, 0);
@@ -754,16 +741,23 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
         const int fbr = css::border_width(child->style, css::Side::Right, content_w);
         const int fbb = css::border_width(child->style, css::Side::Bottom, content_w);
         const int fbl = css::border_width(child->style, css::Side::Left, content_w);
-        child->padding_box = gfx::Rect{
-            child->content_box.x - fpl, child->content_box.y - fpt,
-            child->content_box.w + fpl + fpr, child->content_box.h + fpt + fpb};
-        child->border_box = gfx::Rect{
-            child->padding_box.x - fbl, child->padding_box.y - fbt,
-            child->padding_box.w + fbl + fbr, child->padding_box.h + fbt + fbb};
-        child->margin_box = gfx::Rect{
-            child->border_box.x - child_ml, child->border_box.y - child_mt,
-            child->border_box.w + child_ml + child_mr,
-            child->border_box.h + child_mt + child_mb};
+        // A float clears the preceding block's margin-bottom, so its margin top
+        // aligns with the first line box of the following inline content.
+        // layout_box takes the content-box top, so add margin+border+padding.
+        const int float_top = cursor_y + std::max(child_mt, prev_margin_bottom);
+        layout_box(*child, content_w, content_x,
+                   float_top + child_mt + fbt + fpt, metrics, -1,
+                   viewport_width, viewport_height, {}, {});
+
+        // Anchor left/right floats to the content edges. layout_box already
+        // positioned the float vertically; only x needs adjusting.
+        const int margin_w = child->content_box.w + fpl + fpr + fbl + fbr + child_ml + child_mr;
+        child->margin_box.x = child->style.float_ == css::Float::Left
+                                  ? content_x
+                                  : content_x + content_w - margin_w;
+        child->border_box.x = child->margin_box.x + child_ml;
+        child->padding_box.x = child->border_box.x + fbl;
+        child->content_box.x = child->padding_box.x + fpl;
         // Record float margin box in absolute (document) coordinates for inline
         // wrap-around. Text flows around the float's margin box, not just its
         // border box, so there's always margin space between float and text.

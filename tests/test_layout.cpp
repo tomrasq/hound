@@ -341,6 +341,62 @@ static void test_overflow_clip() {
 
 // Combined positioning: relative offset from normal flow, absolute against
 // nearest positioned ancestor, fixed against viewport.
+
+static void test_float_wrap_and_alignment() {
+    std::cout << "test_float_wrap_and_alignment" << std::endl;
+    auto doc = html::parse(
+        "<html><body style=\"margin:0;\">"
+        "<h2 style=\"margin:0 0 20px 0; font-size:16px; line-height:20px;\">Header</h2>"
+        "<div style=\"float:left; width:100px; height:50px; margin:0 10px 10px 0;\">Float</div>"
+        "<p style=\"margin:0; font-size:16px; line-height:20px;\">Text should wrap around this floated box and continue below it.</p>"
+        "</body></html>");
+
+    auto layout_doc = layout::build(doc);
+    layout::InlineMetrics metrics = stub_metrics();
+    metrics.line_height = [](const layout::Box& b) -> int {
+        return b.style.font_size_px.value_or(16) * 12 / 10;
+    };
+    metrics.ascent = [](const layout::Box& b) -> int {
+        return b.style.font_size_px.value_or(16) * 8 / 10;
+    };
+
+    layout::layout_boxes(layout_doc.root, 240, metrics, 240, 300);
+
+    const layout::Box* h2 = find_box(layout_doc.root, "h2");
+    const layout::Box* p = find_box(layout_doc.root, "p");
+    CHECK(h2 != nullptr);
+    CHECK(p != nullptr);
+    if (!h2 || !p) return;
+
+    const layout::Box* float_box = nullptr;
+    std::function<void(const layout::Box&)> walk = [&](const layout::Box& b) {
+        if (!float_box && b.tag == "div" && b.style.float_ == css::Float::Left) {
+            float_box = &b;
+            return;
+        }
+        for (const auto& c : b.children) walk(*c);
+    };
+    walk(layout_doc.root);
+    CHECK(float_box != nullptr);
+    if (!float_box) return;
+
+    CHECK(float_box->border_box.y == p->content_box.y);
+    CHECK(!p->line_boxes.empty());
+    if (p->line_boxes.empty()) return;
+    CHECK(!p->line_boxes.front().runs.empty());
+    if (p->line_boxes.front().runs.empty()) return;
+
+    CHECK(p->line_boxes.front().runs.front().x == 110);
+    bool found_full_width_line = false;
+    for (const auto& lb : p->line_boxes) {
+        if (!lb.runs.empty() && lb.runs.front().x == 0) {
+            found_full_width_line = true;
+            break;
+        }
+    }
+    CHECK(found_full_width_line);
+}
+
 static void test_positioning_combined() {
     std::cout << "test_positioning_combined" << std::endl;
     auto doc = html::parse(
@@ -652,6 +708,7 @@ int main() {
     test_position_absolute();
     test_position_fixed();
     test_position_sticky();
+    test_float_wrap_and_alignment();
     test_positioning_combined();
     test_overflow_clip();
     test_position_z_index();
