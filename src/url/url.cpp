@@ -109,6 +109,21 @@ std::optional<Url> resolve(const Url& base, std::string_view reference) {
   if (reference.empty()) {
     return base;
   }
+
+  // Absolute path reference (starts with '/'): keep scheme+host from base,
+  // replace only the path. Must be checked before parse(), because parse()
+  // would treat "/test" as a file:// URL with scheme="file".
+  if (reference.front() == '/') {
+    if (base.raw.size() > kMaxUrlLength) {
+      return std::nullopt;
+    }
+    Url out = base;
+    out.raw.clear();  // Clear cached raw so to_string() rebuilds from updated path
+    out.path = std::string(reference);
+    out.raw = out.to_string();
+    return out;
+  }
+
   auto ref = parse(reference);
   if (!ref) {
     return std::nullopt;
@@ -122,13 +137,10 @@ std::optional<Url> resolve(const Url& base, std::string_view reference) {
     return std::nullopt;
   }
   Url out = base;
-  if (!reference.empty() && reference.front() == '/') {
-    out.path = std::string(reference);
-  } else {
-    const auto slash = base.path.rfind('/');
-    const std::string dir = (slash == std::string::npos) ? std::string("/") : base.path.substr(0, slash + 1);
-    out.path = dir + std::string(reference);
-  }
+  out.raw.clear();  // Clear cached raw so to_string() rebuilds from updated path
+  const auto slash = base.path.rfind('/');
+  const std::string dir = (slash == std::string::npos) ? std::string("/") : base.path.substr(0, slash + 1);
+  out.path = dir + std::string(reference);
   out.raw = out.to_string();
   return out;
 }

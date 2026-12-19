@@ -1,6 +1,7 @@
 add_subdirectory(dom)
 add_subdirectory(css_engine)
 add_subdirectory(html)
+add_subdirectory(url)
 
 # --- SDL2 (windowing / input / rendering) ---
 find_package(SDL2 QUIET CONFIG)
