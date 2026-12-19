@@ -133,11 +133,12 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   relative offset (true sticking during scroll deferred).
   Remaining: `sticky` true sticking behavior, absolute children of flex
   containers.)*
-- [~] D.3 Float text wrap-around: line boxes wrap around floated boxes.
-  *(Done: `flow_inline` accepts left/right float rect lists and computes
-  available width per line. `layout_box` propagates floats to child layout
-  calls. Test page: tests/test_pages/float.html.
-  Remaining: float clear property, float containment.)*
+- [~] D.3 Float text wrap-around: line boxes wrap around floated boxes with
+  proper margin separation. *(Done: `flow_inline` accepts left/right float
+  margin-box rect lists and computes available width per line. `layout_box`
+  propagates floats to child layout calls. Test page: tests/test_pages/float.html.
+  Remaining: float clear property, float containment, float clearing preceding
+  block content.)*
 - [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
   `align-self`, `order`, reverse directions. *(Row-direction `flex-wrap` done —
   items break into lines that fit the container width, per-line flex-grow,
