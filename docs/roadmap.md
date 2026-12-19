@@ -126,8 +126,9 @@ tokenize correctly; `ident(` becomes a Function token; reachable comments and
 - [ ] CSS Grid layout
 - [ ] `@media` evaluation (legacy engine skips them; `css_engine` parses them — wiring is A.2/C.2)
 - [ ] Tables (`<table>`, `<tr>`, `<td>`, etc.)
-- [x] `position: relative` / `absolute` / `fixed` (geometry: out-of-flow, containing-block resolution against viewport for `fixed`, inset positioning; unit-tested). `fixed` is viewport-relative and offsets by the top bar height when painted. `sticky` not yet implemented.
-- [ ] `position: sticky`
+- [x] `position: relative` / `absolute` / `fixed` (geometry: out-of-flow, containing-block resolution against viewport for `fixed`, inset positioning; unit-tested). `fixed` is viewport-relative and offsets by the top bar height when painted. `sticky` is implemented as relative offset (true sticking during scroll deferred).
+- [~] `position: sticky` (implemented as relative offset; true sticking deferred)
+- [~] `float` text wrap-around (text wraps around floated boxes; unit-tested)
 - [ ] `z-index` / stacking contexts (paint order — D.2b; positioned boxes currently paint in tree order)
 - [~] `overflow` (clip hidden/clip/scroll/alpha paint clip done; scrollbars deferred)
 - [x] `box-sizing: border-box` (content + percent widths; layout unit-tested)

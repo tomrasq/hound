@@ -126,12 +126,18 @@ Each phase ends with the browser demonstrably better. Statuses: `[ ]` todo,
   *(Geometry done: `relative` offsets in flow; `absolute`/`fixed` are
   out-of-flow, resolved against the nearest positioned ancestor (fixed →
   viewport), positioned by top/right/bottom/left insets, with explicit/percent/
-  stretch/shrink-to-fit widths. `fixed` is now viewport-relative (not
+  stretch/shrink-to-fit widths. `fixed` is viewport-relative (not
   root-relative) and offsets by the top bar height when painted. Resolver inset
   parsing fixed to accept bare numbers (`top: 0`). Unit-tested; fuzzer clean.
-  `z-index` paint order landed separately (D.2b).
-  Remaining: `sticky` and absolute children of flex containers.)*
-- [ ] D.3 Float text wrap-around (line boxes around floats).
+  `z-index` paint order landed separately (D.2b). `sticky` is implemented as
+  relative offset (true sticking during scroll deferred).
+  Remaining: `sticky` true sticking behavior, absolute children of flex
+  containers.)*
+- [~] D.3 Float text wrap-around: line boxes wrap around floated boxes.
+  *(Done: `flow_inline` accepts left/right float rect lists and computes
+  available width per line. `layout_box` propagates floats to child layout
+  calls. Test page: tests/test_pages/float.html.
+  Remaining: float clear property, float containment.)*
 - [~] D.4 Flex completion: `flex-wrap`, `flex-shrink`, `flex-basis`,
   `align-self`, `order`, reverse directions. *(Row-direction `flex-wrap` done —
   items break into lines that fit the container width, per-line flex-grow,
