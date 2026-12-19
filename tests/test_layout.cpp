@@ -272,6 +272,41 @@ static void test_position_fixed() {
     CHECK(saw_text);
 }
 
+// `position: sticky` is treated like `position: relative` for layout: the
+// element stays in normal flow and gets a visual offset from its insets.
+// True sticking to the viewport during scroll requires scroll-aware layout
+// (deferred; see HORIZON.md D.2).
+static void test_position_sticky() {
+    std::cout << "test_position_sticky" << std::endl;
+    auto doc = html::parse(
+        "<html><body>"
+        "<div style=\"position:sticky; top:20px; left:40px; width:150px; height:80px;\">sticky box</div>"
+        "</body></html>");
+    auto dl = layout::build(doc);
+    layout::layout_boxes(dl.root, 800, rhythm_metrics(), 800, 600);
+    const layout::Box* body = find_box(dl.root, "body");
+    const layout::Box* sticky = body ? find_child(*body, "div") : nullptr;
+    CHECK(body && sticky);
+    if (!body || !sticky) return;
+
+    // Sticky stays in normal flow (not out-of-flow): it occupies its slot.
+    CHECK(sticky->line_boxes.size() >= 1);
+    bool saw_text = false;
+    for (const auto& lb : sticky->line_boxes) {
+        for (const auto& run : lb.runs) {
+            if (!run.text.empty()) saw_text = true;
+        }
+    }
+    CHECK(saw_text);
+
+    // Visual offset from insets: body content starts at (8,8).
+    // left:40px → 8+40=48, top:20px → 8+20=28.
+    CHECK(sticky->content_box.x == 48);
+    CHECK(sticky->content_box.y == 28);
+    CHECK(sticky->content_box.w == 150);
+    CHECK(sticky->content_box.h == 80);
+}
+
 // Overflow values (hidden/scroll/auto/clip) bridge from the resolver to the
 // layout DTO and clip content to the padding box at paint time.
 static void test_overflow_clip() {
@@ -616,6 +651,7 @@ int main() {
     test_position_relative();
     test_position_absolute();
     test_position_fixed();
+    test_position_sticky();
     test_positioning_combined();
     test_overflow_clip();
     test_position_z_index();

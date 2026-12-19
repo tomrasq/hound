@@ -815,10 +815,13 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
       last_block_child_mb = child_eff_mb;
       last_was_block = true;
       cursor_y = child->border_box.y + child->border_box.h;
-      // position: relative — a visual offset from the normal flow position.
-      // cursor_y above already used the un-offset position, so later siblings
-      // are unaffected (the box still occupies its original slot).
-      if (child->style.position == css::Position::Relative) {
+      // position: relative or sticky — a visual offset from the normal flow
+      // position. cursor_y above already used the un-offset position, so later
+      // siblings are unaffected (the box still occupies its original slot).
+      // Sticky elements are treated like relative here; true sticking to the
+      // viewport during scroll requires scroll-aware layout (deferred).
+      if (child->style.position == css::Position::Relative ||
+          child->style.position == css::Position::Sticky) {
         int rdx = 0, rdy = 0;
         if (!child->style.inset[3].is_auto) {
           rdx = inset_px(child->style.inset[3], content_w);   // left
