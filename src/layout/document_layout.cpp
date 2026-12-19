@@ -737,11 +737,13 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
                    viewport_width, viewport_height, {}, {});
         if (child->style.float_ == css::Float::Left) {
           child->content_box.x = content_x + child_ml;
-          child->content_box.y = cursor_y + child_mt;
+          // Floats clear preceding block content's margin bottom.
+          child->content_box.y = cursor_y + std::max(child_mt, prev_margin_bottom);
         } else {
           // Position at right edge of content area
           child->content_box.x = content_x + content_w - child->content_box.w - child_mr;
-          child->content_box.y = cursor_y + child_mt;
+          // Floats clear preceding block content's margin bottom.
+          child->content_box.y = cursor_y + std::max(child_mt, prev_margin_bottom);
         }
         // Recompute derived rects after positioning
         const int fpt = resolve_side(child->style.padding.top, content_w, 0);
