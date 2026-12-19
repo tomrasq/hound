@@ -489,6 +489,22 @@ static void test_float_stacking_and_drop() {
     CHECK(floats[1]->margin_box.y == floats[0]->margin_box.y + floats[0]->margin_box.h);
 }
 
+
+static void test_box_sizing_border_box_height() {
+    std::cout << "test_box_sizing_border_box_height" << std::endl;
+    auto dl = layout_html(
+        "<div style=\"width:120px; height:120px; padding:10px; border:2px solid black; "
+        "box-sizing:border-box\">x</div>",
+        500);
+    const layout::Box* d = find_box(dl.root, "div");
+    CHECK(d != nullptr);
+    if (d) {
+        CHECK(d->content_box.w == 96);   // 120 - 2*10 - 2*2
+        CHECK(d->content_box.h == 96);
+        CHECK(d->border_box.w == 120);
+        CHECK(d->border_box.h == 120);
+    }
+}
 static void test_positioning_combined() {
     std::cout << "test_positioning_combined" << std::endl;
     auto doc = html::parse(
@@ -804,6 +820,7 @@ int main() {
     test_float_right_wrap();
     test_float_child_moves_with_float();
     test_float_stacking_and_drop();
+    test_box_sizing_border_box_height();
     test_positioning_combined();
     test_overflow_clip();
     test_position_z_index();

@@ -17,6 +17,51 @@ Conventions:
 
 ---
 
+## Float layout hardening (2026-12-19)
+
+- **commit:** `22653a0`, `cc5a5e7`, `ad97adb`, `6904ebe`
+- **symptom:** Floats on `tests/test_pages/float.html` did not match Firefox:
+  text touched float borders, floated boxes overlapped the preceding `h2`,
+  boxes were not top-aligned with wrapped text, right floats/indented floats
+  misplaced their children, and a second float could overlap the first.
+- **root cause:** Text wrapping used border boxes instead of margin boxes;
+  floats started at the preceding block's border bottom instead of its margin
+  bottom; floats were anchored by mutating only the float's own rects (not its
+  subtree); `flow_inline` double-advanced `cur_y` after `flush_line`; new
+  floats ignored existing floats.
+- **where / fix:**
+  - `src/layout/document_layout.cpp`: use margin-box rects for wrap-around;
+    place floats at `cursor_y + max(mt, prev_margin_bottom)`; avoid overlapping
+    previous floats or drop below them; shift the whole float subtree with
+    `offset_subtree`; remove the duplicate `cur_y` advance and drop wrapped
+    lines below float bands when needed.
+  - `tests/test_layout.cpp`: `test_float_wrap_and_alignment`,
+    `test_float_right_wrap`, `test_float_child_moves_with_float`,
+    `test_float_stacking_and_drop`.
+- **test:** `ctest` 6/6.
+
+---
+
+## `box-sizing: border-box` height (2026-12-19)
+
+- **commit:** `6c9049d`
+- **symptom:** On `tests/test_pages/float.html`, boxes declared `120px × 120px`
+  with `box-sizing: border-box` painted taller than wide (144px tall): padding
+  and border were added *on top* of the specified height.
+- **root cause:** `resolve_content_width()` already subtracted padding/border
+  for border-box widths, but explicit heights were assigned directly to
+  `content_h`, then padding/border were added again in the derived rects.
+- **where / fix:**
+  - `src/layout/document_layout.cpp` (`layout_box`, `layout_flex`): for
+    `box-sizing: border-box`, subtract vertical padding+border from explicit
+    non-percent heights before assigning content height; clamp to 0.
+  - `tests/test_layout.cpp`: `test_box_sizing_border_box_height` asserts a
+    120px border-box with 10px padding + 2px border yields 96px content and
+    120px border-box in both axes.
+- **test:** `ctest` 6/6.
+
+---
+
 ## Overflow clipping (hidden/clip/scroll/auto)
 
 - **commit:** 3922a60

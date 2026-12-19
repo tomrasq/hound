@@ -571,6 +571,14 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
     int container_cross = line_cross - content_y;
     if (!box.style.height.is_auto && !box.style.height.percent) {
       container_cross = static_cast<int>(box.style.height.value);
+      if (box.style.box_sizing == css::BoxSizing::BorderBox) {
+        const int cpt = resolve_side(box.style.padding.top, content_w, 0);
+        const int cpb = resolve_side(box.style.padding.bottom, content_w, 0);
+        const int cbt = css::border_width(box.style, css::Side::Top, content_w);
+        const int cbb = css::border_width(box.style, css::Side::Bottom, content_w);
+        container_cross -= cpt + cpb + cbt + cbb;
+        if (container_cross < 0) container_cross = 0;
+      }
     }
     return container_cross;
   }
@@ -591,7 +599,15 @@ int layout_flex(Box& box, int content_w, int content_x, int content_y,
   int container_main = main_gap * (n - 1);
   for (int b : main_sz) container_main += b;
   if (!box.style.height.is_auto && !box.style.height.percent) {
-    const int explicit_h = static_cast<int>(box.style.height.value);
+    int explicit_h = static_cast<int>(box.style.height.value);
+    if (box.style.box_sizing == css::BoxSizing::BorderBox) {
+      const int cpt = resolve_side(box.style.padding.top, content_w, 0);
+      const int cpb = resolve_side(box.style.padding.bottom, content_w, 0);
+      const int cbt = css::border_width(box.style, css::Side::Top, content_w);
+      const int cbb = css::border_width(box.style, css::Side::Bottom, content_w);
+      explicit_h -= cpt + cpb + cbt + cbb;
+      if (explicit_h < 0) explicit_h = 0;
+    }
     const int free_space = explicit_h - container_main;
     if (free_space > 0 && total_grow > 0) {
       for (int i = 0; i < n; ++i) {
@@ -927,6 +943,10 @@ void layout_box(Box& box, int containing_width, int content_x, int content_y,
   if (!box.style.height.is_auto) {
     if (!box.style.height.percent) {
       content_h = static_cast<int>(box.style.height.value);
+      if (box.style.box_sizing == css::BoxSizing::BorderBox) {
+        content_h -= pt + pb + bt + bb;
+        if (content_h < 0) content_h = 0;
+      }
     }
     // percent height against an auto containing block stays natural (deferred).
   }
